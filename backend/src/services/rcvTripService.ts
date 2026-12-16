@@ -147,7 +147,7 @@ export class RCVTripService {
    * O fechamento inicial não incrementa versão: a versão 1 é a primeira publicação; somente
    * alterações posteriores ao fechamento criam V2+.
    */
-  private static refreshPublication(trip: RCVTrip, at: string, configVersionId: string): void {
+  private static refreshPublication(trip: RCVTrip, at: string): void {
     if (trip.status !== 'ABERTA' || !trip.publication_due_at) return;
     const atMs = new Date(at).getTime();
     const dueMs = new Date(trip.publication_due_at).getTime();
@@ -163,7 +163,7 @@ export class RCVTripService {
       event_type: 'TRIP_CLOSED',
       trip_version: trip.version,
       occurred_at: at,
-      config_version_id: configVersionId,
+      config_version_id: trip.config_version_id,
       details: {
         publication_due_at: trip.publication_due_at,
         rule: 'close_only_when_t_gt_due'
@@ -472,7 +472,7 @@ export class RCVTripService {
     );
 
     for (const trip of candidates) {
-      this.refreshPublication(trip, document.acceptedAt, config.id);
+      this.refreshPublication(trip, document.acceptedAt);
     }
 
     const evaluations = candidates.map((trip) => this.evaluateCandidate(trip, document, config));
@@ -530,7 +530,7 @@ export class RCVTripService {
     let changed = false;
     for (const trip of trips) {
       const before = trip.status;
-      this.refreshPublication(trip, at, config.id);
+      this.refreshPublication(trip, at);
       if (trip.status !== before) changed = true;
     }
     if (changed) dbStore.persist();
