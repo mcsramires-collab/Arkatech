@@ -45,7 +45,10 @@ import {
   PolicyPartnerHistory,
   LiberationCode,
   PartnerChangeNotification,
-  RCVPolicyConfigVersion
+  RCVPolicyConfigVersion,
+  RCVTrip,
+  RCVTripDocumentLink,
+  RCVTripEvent
 } from '../types';
 
 class DBStore {
@@ -104,6 +107,9 @@ class DBStore {
   public partnerChangeNotifications: PartnerChangeNotification[] = [];
   // RC-V v2: snapshots versionados da configuração usada pelo futuro motor de viagens.
   public rcvPolicyConfigVersions: RCVPolicyConfigVersion[] = [];
+  public rcvTrips: RCVTrip[] = [];
+  public rcvTripDocumentLinks: RCVTripDocumentLink[] = [];
+  public rcvTripEvents: RCVTripEvent[] = [];
 
   // Por padrão, grava dentro da própria pasta de build (comportamento antigo, ok para dev local).
   // Em produção, defina a env var DATA_DIR apontando para um diretório com volume persistente
@@ -159,6 +165,9 @@ class DBStore {
         this.liberationCodes = parsed.liberationCodes || [];
         this.partnerChangeNotifications = parsed.partnerChangeNotifications || [];
         this.rcvPolicyConfigVersions = parsed.rcvPolicyConfigVersions || [];
+        this.rcvTrips = parsed.rcvTrips || [];
+        this.rcvTripDocumentLinks = parsed.rcvTripDocumentLinks || [];
+        this.rcvTripEvents = parsed.rcvTripEvents || [];
         this.delegationExceptions = parsed.delegationExceptions || [];
         this.policyCoverageValues = parsed.policyCoverageValues || [];
         this.supportTickets = (parsed.supportTickets || []).map((ticket: any) => ({
@@ -263,6 +272,9 @@ class DBStore {
             liberationCodes: this.liberationCodes,
             partnerChangeNotifications: this.partnerChangeNotifications,
             rcvPolicyConfigVersions: this.rcvPolicyConfigVersions,
+            rcvTrips: this.rcvTrips,
+            rcvTripDocumentLinks: this.rcvTripDocumentLinks,
+            rcvTripEvents: this.rcvTripEvents,
             delegationExceptions: this.delegationExceptions,
             policyCoverageValues: this.policyCoverageValues,
             supportTickets: this.supportTickets,
