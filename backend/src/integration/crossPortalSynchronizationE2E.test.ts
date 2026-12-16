@@ -134,7 +134,7 @@ describe('E2E cross-portal synchronization', () => {
 
     dbStore.averbacoes = [];
     dbStore.rawXmlStore = [];
-    dbStore.documentIngestions = [];
+    dbStore.fiscalDocuments = [];
     dbStore.policyRules = [];
     dbStore.documentRules = [];
     dbStore.policyTitularityRules = [];
