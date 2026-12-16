@@ -10,6 +10,8 @@ export interface ParsedDocumentData {
   rawXml: string;
   /** Data canônica de emissão usada por vigência, matching e prazos. */
   dataEmissao?: string;
+  /** Data/hora de autorização do protocolo SEFAZ (dhRecbto), quando disponível. */
+  dataAutorizacaoSefaz?: string;
   cnpjEmitente?: string;
   cnpjDestinatario?: string;
   cnpjRemetente?: string;
@@ -28,6 +30,8 @@ export interface ParsedDocumentData {
   serie?: string;
   ufOrigem?: string;
   ufDestino?: string;
+  municipioOrigem?: string;
+  municipioDestino?: string;
   produtoPredominante?: string;
   tpAmbSefaz?: 1 | 2;
   protocoloAceitacaoSefaz?: string;
@@ -136,6 +140,8 @@ export class XMLParserService {
           rawXml: trimmed,
           dataEmissao:
             json.dataEmissao || json.data_emissao || json.dhEmi || json.dEmi || json.dataEmissaoDocumento,
+          dataAutorizacaoSefaz:
+            json.dataAutorizacaoSefaz || json.data_autorizacao_sefaz || json.dhRecbto || json.dhRecBto,
           cnpjEmitente: json.cnpjEmitente,
           cnpjDestinatario: json.cnpjDestinatario,
           cnpjRemetente: json.cnpjRemetente,
@@ -148,6 +154,10 @@ export class XMLParserService {
           referencedNfeKeys: this.uniqueStrings(json.referencedNfeKeys || []),
           referencedCteKeys: this.uniqueStrings(json.referencedCteKeys || []),
           serie: json.serie !== undefined ? String(json.serie) : undefined,
+          ufOrigem: json.ufOrigem || json.UFIni,
+          ufDestino: json.ufDestino || json.UFFim,
+          municipioOrigem: json.municipioOrigem || json.xMunIni,
+          municipioDestino: json.municipioDestino || json.xMunFim,
           tpAmbSefaz: json.tpAmbSefaz,
           protocoloAceitacaoSefaz: json.protocoloAceitacaoSefaz,
           cStatAutorizacaoSefaz:
@@ -165,6 +175,7 @@ export class XMLParserService {
       let numeroDocumento = '0';
       let valorCarga = 0;
       let dataEmissao: string | undefined;
+      let dataAutorizacaoSefaz: string | undefined;
       let cnpjEmitente: string | undefined;
       let cnpjDestinatario: string | undefined;
       let cnpjRemetente: string | undefined;
@@ -179,6 +190,8 @@ export class XMLParserService {
       let serie: string | undefined;
       let ufOrigem: string | undefined;
       let ufDestino: string | undefined;
+      let municipioOrigem: string | undefined;
+      let municipioDestino: string | undefined;
       let produtoPredominante: string | undefined;
       let tpAmbSefaz: 1 | 2 | undefined;
       let protocoloAceitacaoSefaz: string | undefined;
@@ -203,9 +216,12 @@ export class XMLParserService {
         cnpjRecebedor = cteNode.receb?.CNPJ;
         cnpjTomador = cteNode.toma?.CNPJ ?? cteNode.toma4?.CNPJ ?? cteNode.toma3?.CNPJ;
         dataEmissao = cteNode.ide?.dhEmi;
+        dataAutorizacaoSefaz = protNode?.dhRecbto;
         serie = cteNode.ide?.serie !== undefined ? String(cteNode.ide.serie) : undefined;
         ufOrigem = cteNode.ide?.UFIni;
         ufDestino = cteNode.ide?.UFFim;
+        municipioOrigem = cteNode.ide?.xMunIni;
+        municipioDestino = cteNode.ide?.xMunFim;
         produtoPredominante = cteNode.infCTeNorm?.infCarga?.proPred;
         tpAmbSefaz = cteNode.ide?.tpAmb ? Number(cteNode.ide.tpAmb) as 1 | 2 : undefined;
         protocoloAceitacaoSefaz = protNode?.nProt;
@@ -238,7 +254,12 @@ export class XMLParserService {
           this.asArray(nfeNode.autXML).flatMap((item: any) => [item?.CNPJ, item?.CPF])
         );
         dataEmissao = nfeNode.ide?.dhEmi || nfeNode.ide?.dEmi;
+        dataAutorizacaoSefaz = protNode?.dhRecbto;
         serie = nfeNode.ide?.serie !== undefined ? String(nfeNode.ide.serie) : undefined;
+        ufOrigem = nfeNode.emit?.enderEmit?.UF;
+        ufDestino = nfeNode.dest?.enderDest?.UF;
+        municipioOrigem = nfeNode.emit?.enderEmit?.xMun;
+        municipioDestino = nfeNode.dest?.enderDest?.xMun;
         tpAmbSefaz = nfeNode.ide?.tpAmb ? Number(nfeNode.ide.tpAmb) as 1 | 2 : undefined;
         protocoloAceitacaoSefaz = protNode?.nProt;
         cStatAutorizacaoSefaz = protNode?.cStat !== undefined ? String(protNode.cStat) : undefined;
@@ -279,6 +300,7 @@ export class XMLParserService {
         valorCarga = Number(mdfeNode.tot?.vCarga || 0);
         cnpjEmitente = mdfeNode.emit?.CNPJ;
         dataEmissao = mdfeNode.ide?.dhEmi;
+        dataAutorizacaoSefaz = protNode?.dhRecbto;
         serie = mdfeNode.ide?.serie !== undefined ? String(mdfeNode.ide.serie) : undefined;
         ufOrigem = mdfeNode.ide?.UFIni;
         ufDestino = mdfeNode.ide?.UFFim;
@@ -326,6 +348,7 @@ export class XMLParserService {
         tagsMap,
         rawXml: trimmed,
         dataEmissao,
+        dataAutorizacaoSefaz,
         cnpjEmitente,
         cnpjDestinatario,
         cnpjRemetente,
@@ -340,6 +363,8 @@ export class XMLParserService {
         serie,
         ufOrigem,
         ufDestino,
+        municipioOrigem,
+        municipioDestino,
         produtoPredominante,
         tpAmbSefaz,
         protocoloAceitacaoSefaz,
