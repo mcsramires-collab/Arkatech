@@ -33,6 +33,14 @@ function hashConfig(value: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(stable(value))).digest('hex');
 }
 
+function extractRCVSource(config: Record<string, any>): Record<string, any> {
+  return Object.fromEntries(
+    Object.entries(config)
+      .filter(([key]) => key.startsWith('rcv:'))
+      .map(([key, value]) => [key, JSON.parse(JSON.stringify(value))])
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, any> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
@@ -211,7 +219,7 @@ export class RCVConfigService {
       publicacao_segundos: publicacao,
       prazo_mdfe: prazoMdfe,
       prazo_outros: prazoOutros,
-      source_config: JSON.parse(JSON.stringify(businessConfig)),
+      source_config: extractRCVSource(businessConfig),
       created_by: createdBy
     };
   }
@@ -224,11 +232,8 @@ export class RCVConfigService {
     if (!this.hasVersionableConfig(businessConfig)) return null;
 
     const normalized = this.validateAndNormalize(policyId, businessConfig, createdBy);
-    const hash = hashConfig({
-      ...normalized,
-      created_by: undefined,
-      source_config: normalized.source_config
-    });
+    const { source_config: _sourceConfig, created_by: _createdBy, ...semanticConfig } = normalized;
+    const hash = hashConfig(semanticConfig);
     const versions = dbStore.rcvPolicyConfigVersions
       .filter((item) => item.policy_id === policyId)
       .sort((a, b) => b.version - a.version);
