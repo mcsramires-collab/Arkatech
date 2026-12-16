@@ -253,8 +253,8 @@ export class DocumentIngestionService {
 
     const dispatch = InsurerDispatchService.enqueue({ averbacao, policy, tenant });
     delete averbacao.numero_averbacao;
-    (averbacao as any).status = 'PENDENTE_ENVIO';
-    (averbacao as any).insurer_dispatch_id = dispatch.id;
+    averbacao.status = 'PENDENTE_ENVIO';
+    averbacao.insurer_dispatch_id = dispatch.id;
     averbacao.codigo_resposta = 'PENDING_INSURER_DISPATCH';
     averbacao.mensagem_resposta =
       dispatch.status === 'BLOCKED_CONFIG'
