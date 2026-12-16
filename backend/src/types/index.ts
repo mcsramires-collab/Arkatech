@@ -358,6 +358,9 @@ export interface Averbacao {
    *   novo e distinto do "Cancelado" (que no vocabulário do produto significa "foi averbado e
    *   depois cancelado", conceito que ainda não existe no motor). Só alcançável a partir de
    *   PENDENTE_APROVACAO, via POST /admin/averbacoes/:id/cancelar.
+   * - PENDENTE_ENVIO: validação interna concluída em produção, mas a seguradora externa ainda
+   *   não confirmou a averbação. Não existe número de averbação externo neste estado; a transição
+   *   para SUCESSO só acontece após ACK real do adapter (InsurerDispatchService).
    * Fase 4b (pacote de 23/09, compartilhado pelo usuário) — motor de Cancelamento pós-averbação:
    * - CANCELADO: documento que JÁ FOI averbado com sucesso e depois foi cancelado de verdade,
    *   via evento de cancelamento real do Sefaz (tpEvento 110111) — distinto de
@@ -371,7 +374,13 @@ export interface Averbacao {
    * fila — não fazem sentido como "aguardando decisão humana" (o primeiro já tem seu próprio
    * fluxo de recuperação; o segundo não tem o que esperar sem um arquivo novo).
    */
-  status: 'SUCESSO' | 'ERRO' | 'PENDENTE_APROVACAO' | 'CANCELADO_NAO_AVERBADO' | 'CANCELADO';
+  status:
+    | 'SUCESSO'
+    | 'ERRO'
+    | 'PENDENTE_APROVACAO'
+    | 'PENDENTE_ENVIO'
+    | 'CANCELADO_NAO_AVERBADO'
+    | 'CANCELADO';
   codigo_resposta: string;
   mensagem_resposta: string;
   /**
