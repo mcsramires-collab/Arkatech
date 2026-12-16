@@ -1,5 +1,5 @@
 import { dbStore } from './dbStore';
-import { RCVTrip, RCVTripDocumentLink, RCVTripEvent } from '../types';
+import { Averbacao, RCVMdfeReference, RCVTrip, RCVTripDocumentLink, RCVTripEvent } from '../types';
 
 export interface RCVTripFilters {
   tenant_id?: string;
@@ -26,7 +26,7 @@ function enrichTrip(trip: RCVTrip) {
   const activeLinks = links.filter((item) => item.status === 'VIGENTE');
   const activeAverbacoes = activeLinks
     .map((link) => dbStore.averbacoes.find((item) => item.id === link.averbacao_id))
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    .filter((item): item is Averbacao => Boolean(item));
   const activeCargoValue = activeAverbacoes.reduce(
     (sum, item) => sum + Number(item.valor_considerado_averbacao ?? item.valor_carga ?? 0),
     0
@@ -81,7 +81,7 @@ export class RCVTripReadService {
     trip: ReturnType<typeof enrichTrip>;
     documentos: Array<RCVTripDocumentLink & { averbacao_status?: string; numero_averbacao?: string; valor_carga?: number }>;
     eventos: RCVTripEvent[];
-    referencias_mdfe: typeof dbStore.rcvMdfeReferences;
+    referencias_mdfe: RCVMdfeReference[];
   } | null {
     const trip = dbStore.rcvTrips.find((item) => item.id === tripId);
     if (!trip) return null;
