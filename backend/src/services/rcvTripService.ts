@@ -562,7 +562,8 @@ export class RCVTripService {
         link_id: link.id,
         decision: 'new_trip',
         plates: document.plates,
-        drivers: document.drivers
+        drivers: document.drivers,
+        transport_type: document.transportType
       }
     });
     return { trip, link };
@@ -1203,6 +1204,7 @@ export class RCVTripService {
           appliedConfig.modo === 'embarque' && appliedConfig.exigir_motorista
             ? chosen.driverIntersection
             : undefined,
+        transport_type: appliedDocument.transportType,
         route_classes: chosen.routeClasses,
         reference_source: appliedDocument.referenceSource,
         applied_trip_config_version: appliedConfig.version,
