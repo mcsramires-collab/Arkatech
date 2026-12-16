@@ -44,6 +44,7 @@ export interface AverbacaoResponseDTO {
   averbacao_id?: string;
   numero_averbacao?: string;
   protocolo_interno_averbacao?: string;
+  protocolo_seguradora?: string;
   valor_considerado_averbacao?: number;
   regras_internas_aplicadas?: string[];
   timestamp?: string;
@@ -332,6 +333,7 @@ export class AverbacaoService {
             averbacao_id: existingAccepted.id,
             numero_averbacao: existingAccepted.numero_averbacao,
             protocolo_interno_averbacao: existingAccepted.protocolo_interno_averbacao,
+            protocolo_seguradora: existingAccepted.protocolo_seguradora,
             valor_considerado_averbacao: existingAccepted.valor_considerado_averbacao,
             regras_internas_aplicadas: existingAccepted.regras_internas_aplicadas,
             timestamp: existingAccepted.timestamp,
