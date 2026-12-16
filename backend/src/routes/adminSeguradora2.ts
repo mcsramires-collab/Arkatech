@@ -12,6 +12,7 @@ import { BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacMiddleware';
 import { resolveInsurerId, policyPertenceAoAtor, apenasInternalUser } from './adminHelpers';
 import { RCVConfigService, RCVConfigValidationError } from '../services/rcvConfigService';
+import { RCVTripReadService } from '../services/rcvTripReadService';
 
 /**
  * Terceira parte de admin.ts (seções I a P) — extraída para arquivo próprio só por tamanho, ver
@@ -556,6 +557,56 @@ router.get('/insurer-dashboard-stats', requirePermission('relatorios', 'ver'), (
       averbacoes_mes_anterior: averbacoesMesAnterior
     }
   });
+});
+
+// --- Viagens RC-V reais da carteira da Seguradora ---
+router.get('/insurer-rcv-trips', requirePermission('relatorios', 'ver'), (req: BackofficeAuthenticatedRequest, res) => {
+  const insurer_id = resolveInsurerId(req, res, req.query.insurer_id);
+  if (!insurer_id) return;
+
+  const pageRaw = Number(req.query.page);
+  const pageSizeRaw = Number(req.query.page_size);
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0
+    ? Math.min(Math.floor(pageSizeRaw), 200)
+    : 20;
+
+  const items = RCVTripReadService.list({
+    insurer_id,
+    tenant_id: req.query.tenant_id ? String(req.query.tenant_id) : undefined,
+    policy_id: req.query.policy_id ? String(req.query.policy_id) : undefined,
+    status: req.query.status ? String(req.query.status).toUpperCase() : undefined,
+    source: req.query.source ? String(req.query.source).toUpperCase() : undefined,
+    competencia: req.query.competencia ? String(req.query.competencia) : undefined,
+    data_de: req.query.data_de ? String(req.query.data_de) : undefined,
+    data_ate: req.query.data_ate ? String(req.query.data_ate) : undefined
+  });
+
+  const totalItems = items.length;
+  const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+  const startIndex = (page - 1) * pageSize;
+
+  return res.json({
+    status: 'sucesso',
+    viagens: items.slice(startIndex, startIndex + pageSize),
+    paginacao: {
+      pagina: page,
+      tamanho_pagina: pageSize,
+      total_itens: totalItems,
+      total_paginas: totalPages
+    }
+  });
+});
+
+router.get('/insurer-rcv-trips/:id', requirePermission('relatorios', 'ver'), (req: BackofficeAuthenticatedRequest, res) => {
+  const insurer_id = resolveInsurerId(req, res, req.query.insurer_id);
+  if (!insurer_id) return;
+
+  const detail = RCVTripReadService.detail(req.params.id, { insurer_id });
+  if (!detail) {
+    return res.status(404).json({ status: 'erro', mensagem: 'Viagem RC-V não encontrada nesta seguradora.' });
+  }
+  return res.json({ status: 'sucesso', ...detail });
 });
 
 // --- O. Consulta de Averbações da Seguradora — todos os segurados da carteira daquele
