@@ -1,6 +1,6 @@
 {
   "contract": "arckatech-portals",
-  "version": "2026-12-16.2",
+  "version": "2026-12-16.3",
   "compatibility": "additive-only-within-v1",
   "generated_at": "2026-12-16",
   "enums": {
@@ -30,7 +30,8 @@
     "rcv_reference_source": [
       "EMISSAO",
       "AUTORIZACAO_SEFAZ",
-      "EMISSAO_FALLBACK_SEFAZ"
+      "EMISSAO_FALLBACK_SEFAZ",
+      "EMBARQUE"
     ],
     "migration_request_status": [
       "SOLICITADA",
@@ -44,6 +45,11 @@
       "erro",
       "aviso",
       "pendente"
+    ],
+    "rcv_trip_reference_source": [
+      "INFERRED_MIN_PRINCIPAL",
+      "INFERRED_MIN_BOARDING",
+      "MDFE_BOARDING"
     ]
   },
   "routes": {
@@ -197,7 +203,9 @@
         "timestamp_averbacao",
         "cancelado_em",
         "valor_carga",
-        "viagens_atuais"
+        "viagens_atuais",
+        "boarding_timestamp",
+        "boarding_raw"
       ]
     },
     "LiberationCode": {
@@ -274,7 +282,28 @@
         "cnpj_destinatario",
         "cnpj_tomador",
         "protocolo_aceitacao_sefaz",
-        "recovery_token"
+        "recovery_token",
+        "rcv_context"
+      ]
+    },
+    "RCVInputContextDTO": {
+      "required": [],
+      "optional": [
+        "boarding_datetime",
+        "transport_type",
+        "plates",
+        "drivers"
+      ]
+    },
+    "RCVNormalizedInputContext": {
+      "required": [],
+      "optional": [
+        "boarding",
+        "boarding_input_raw",
+        "boarding_validation_error",
+        "transport_type",
+        "plates",
+        "drivers"
       ]
     }
   }
