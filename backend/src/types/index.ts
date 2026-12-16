@@ -931,11 +931,13 @@ export interface RCVTripDocumentLink {
   status: RCVTripLinkStatus;
   source: RCVTripSource;
   accepted_at: string;
-  principal_timestamp: string;
-  reference_source: RCVReferenceSource;
-  route_class: RCVRouteClass;
-  origin_uf: string;
-  destination_uf: string;
+  /** Obrigatórios na composição inferida. Em vínculo soberano MDF-e podem ficar ausentes até
+   * o dado individual estar disponível; nunca são inventados para completar relatório. */
+  principal_timestamp?: string;
+  reference_source?: RCVReferenceSource;
+  route_class?: RCVRouteClass;
+  origin_uf?: string;
+  destination_uf?: string;
   origin_municipality?: string;
   destination_municipality?: string;
   config_version_id: string;
