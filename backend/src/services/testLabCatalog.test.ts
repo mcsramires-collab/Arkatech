@@ -65,5 +65,11 @@ describe('TestLabCatalog', () => {
       (flag) => flag.key === 'regras:averbacao-esporadica-on'
     );
     expect(esporadica?.engine_status).toBe('PLANNED');
+
+    const composicaoRcv = catalog.flags.find(
+      (flag) => flag.key === 'rcv:composicao-v2'
+    );
+    expect(composicaoRcv?.engine_status).toBe('PLANNED');
+    expect(composicaoRcv?.generation).toBe('MANUAL_ONLY');
   });
 });
