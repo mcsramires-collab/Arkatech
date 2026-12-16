@@ -825,19 +825,25 @@ export class RCVTripService {
     );
     if (!references.length) return null;
 
-    const mdfeTrips = references
-      .map((reference) => dbStore.rcvTrips.find(
-        (trip) => trip.id === reference.mdfe_trip_id && trip.status !== 'CANCELADA'
-      ))
-      .filter((trip): trip is RCVTrip => Boolean(trip));
+    const activeReferences = references
+      .map((reference) => ({
+        reference,
+        trip: dbStore.rcvTrips.find(
+          (trip) => trip.id === reference.mdfe_trip_id && trip.status !== 'CANCELADA'
+        )
+      }))
+      .filter((item): item is { reference: (typeof references)[number]; trip: RCVTrip } =>
+        Boolean(item.trip)
+      );
+    if (!activeReferences.length) return null;
 
     const triggerManifest = dbStore.averbacoes.find(
-      (item) => item.id === references[0]?.mdfe_averbacao_id
+      (item) => item.id === activeReferences[0].reference.mdfe_averbacao_id
     );
-    const previous = triggerManifest && mdfeTrips[0]
+    const previous = triggerManifest
       ? this.detachInferredLinksForMdfe(
           new Set([averbacao.id]),
-          mdfeTrips[0],
+          activeReferences[0].trip,
           triggerManifest,
           at
         ).previousByAverbacao.get(averbacao.id)
@@ -845,11 +851,7 @@ export class RCVTripService {
 
     const links: RCVTripDocumentLink[] = [];
     let created = 0;
-    for (const reference of references) {
-      const trip = dbStore.rcvTrips.find(
-        (item) => item.id === reference.mdfe_trip_id && item.status !== 'CANCELADA'
-      );
-      if (!trip) continue;
+    for (const { reference, trip } of activeReferences) {
       const result = this.ensureMdfeDocumentLink(trip, averbacao, at, previous);
       if (!result) continue;
       links.push(result.link);
@@ -882,9 +884,9 @@ export class RCVTripService {
       return {
         status: 'LINKED',
         reason: 'MDFE_REFERENCES_LINKED',
-        trip: mdfeTrips[0],
+        trip: activeReferences[0]?.trip,
         link: links[0],
-        trips: mdfeTrips,
+        trips: activeReferences.map((item) => item.trip),
         links
       };
     }
@@ -894,9 +896,9 @@ export class RCVTripService {
       ? {
           status: 'UNCHANGED',
           reason: 'ALREADY_LINKED',
-          trip: mdfeTrips[0],
+          trip: activeReferences[0]?.trip,
           link: existing,
-          trips: mdfeTrips,
+          trips: activeReferences.map((item) => item.trip),
           links
         }
       : null;
