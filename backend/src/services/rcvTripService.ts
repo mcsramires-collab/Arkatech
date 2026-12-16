@@ -7,6 +7,7 @@ import {
   RCVPolicyConfigVersion,
   RCVReferenceSource,
   RCVRouteClass,
+  RCVTipoTransporte,
   RCVTrip,
   RCVTripDocumentLink,
   RCVTripEvent,
@@ -65,6 +66,7 @@ interface ParsedTripDocument {
   boardingRaw?: string;
   plates: string[];
   drivers: string[];
+  transportType?: RCVTipoTransporte;
   referenceSource: RCVReferenceSource;
   routeClass: RCVRouteClass;
   originUf: string;
@@ -321,6 +323,7 @@ export class RCVTripService {
       boardingRaw,
       plates: averbacao.rcv_context?.plates ?? [],
       drivers: averbacao.rcv_context?.drivers ?? [],
+      transportType: averbacao.rcv_context?.transport_type,
       referenceSource,
       routeClass: routeClass(originUf, destinationUf, originMunicipality, destinationMunicipality),
       originUf,
@@ -474,6 +477,7 @@ export class RCVTripService {
       ...(document.boardingRaw ? { boarding_raw: document.boardingRaw } : {}),
       ...(document.plates.length ? { plates: document.plates } : {}),
       ...(document.drivers.length ? { drivers: document.drivers } : {}),
+      ...(document.transportType ? { transport_type: document.transportType } : {}),
       reference_source: document.referenceSource,
       route_class: document.routeClass,
       origin_uf: document.originUf,
@@ -538,6 +542,7 @@ export class RCVTripService {
         boarding_timestamp: document.boardingTimestamp,
         plates: document.plates,
         drivers: document.drivers,
+        transport_type: document.transportType,
         composition_basis: config.modo === 'embarque' ? 'EMBARQUE' : 'PRINCIPAL_METHOD_A',
         reference_source: document.referenceSource,
         route_class: document.routeClass,
@@ -769,6 +774,7 @@ export class RCVTripService {
         boarding_raw: previous.boarding_raw,
         plates: previous.plates,
         drivers: previous.drivers,
+        transport_type: previous.transport_type,
         reference_source: previous.reference_source,
         route_class: previous.route_class,
         origin_uf: previous.origin_uf,
@@ -785,6 +791,7 @@ export class RCVTripService {
         ...(parsed.boardingRaw ? { boarding_raw: parsed.boardingRaw } : {}),
         ...(parsed.plates.length ? { plates: parsed.plates } : {}),
         ...(parsed.drivers.length ? { drivers: parsed.drivers } : {}),
+        ...(parsed.transportType ? { transport_type: parsed.transportType } : {}),
         reference_source: parsed.referenceSource,
         route_class: parsed.routeClass,
         origin_uf: parsed.originUf,
