@@ -55,6 +55,32 @@ describe('RC-V read API contracts', () => {
         vigencia_inicio: '2026-01-01', vigencia_fim: '2027-01-01'
       }
     ] as any;
+    dbStore.rcvPolicyConfigVersions = [
+      {
+        id: 'cfg-a', policy_id: 'policy-a', version: 1, schema_version: 2,
+        documentos_aceitos: ['MDF-e', 'CT-e'], transportes_aceitos: ['ETC'],
+        exigir_tag_transporte: false, replicacao_automatica: true, exigir_tag_rcv: false,
+        modo: 'automatico', referencia: 'emissao', adicional: false, por_trajeto: false,
+        exigir_placa: false, exigir_motorista: false,
+        janela_principal_segundos: { padrao: 3600 },
+        janela_averbacao_segundos: {}, janela_embarque_segundos: {},
+        publicacao_segundos: 7200, prazo_mdfe: { regra: 'nunca' }, prazo_outros: { regra: 'nunca' },
+        config_hash: 'hash-a', source_config: { 'rcv:segredo-interno': 'não necessário no contrato' },
+        created_at: '2026-12-01T00:00:00Z', created_by: 'internal-user'
+      },
+      {
+        id: 'cfg-b', policy_id: 'policy-b', version: 1, schema_version: 2,
+        documentos_aceitos: ['CT-e'], transportes_aceitos: ['ETC'],
+        exigir_tag_transporte: false, replicacao_automatica: true, exigir_tag_rcv: false,
+        modo: 'automatico', referencia: 'emissao', adicional: false, por_trajeto: false,
+        exigir_placa: false, exigir_motorista: false,
+        janela_principal_segundos: { padrao: 1800 },
+        janela_averbacao_segundos: {}, janela_embarque_segundos: {},
+        publicacao_segundos: 3600, prazo_mdfe: { regra: 'nunca' }, prazo_outros: { regra: 'nunca' },
+        config_hash: 'hash-b', source_config: {},
+        created_at: '2026-11-01T00:00:00Z'
+      }
+    ] as any;
     dbStore.rcvTrips = [
       {
         id: 'trip-a', numero_viagem: 'RCV-A-001', tenant_id: 'tenant-a', policy_id: 'policy-a',
@@ -75,8 +101,16 @@ describe('RC-V read API contracts', () => {
     ] as any;
     dbStore.averbacoes = [
       {
+        id: 'mdfe-a', tenant_id: 'tenant-a', policy_id: 'policy-a', status: 'SUCESSO',
+        tipo_documento: 'MDFE', chave_documento: 'MDFE-A', numero_documento: '900',
+        numero_averbacao: 'AV-MDFE-A', protocolo_interno_averbacao: 'PI-MDFE-A',
+        valor_carga: 1500, valor_considerado_averbacao: 1500,
+        timestamp: '2026-12-10T11:55:00Z', created_at: '2026-12-10T11:55:00Z'
+      },
+      {
         id: 'ct-a', tenant_id: 'tenant-a', policy_id: 'policy-a', status: 'SUCESSO',
-        tipo_documento: 'CTE', chave_documento: 'CT-A', numero_averbacao: 'AV-A',
+        tipo_documento: 'CTE', chave_documento: 'CT-A', numero_documento: '123',
+        numero_averbacao: 'AV-A', protocolo_interno_averbacao: 'PI-A',
         valor_carga: 1500, valor_considerado_averbacao: 1500,
         timestamp: '2026-12-10T12:00:00Z', created_at: '2026-12-10T12:00:00Z'
       },
@@ -173,8 +207,35 @@ describe('RC-V read API contracts', () => {
         expect(detail.status).toBe(200);
         const detailBody = await detail.json() as any;
         expect(detailBody.documentos).toHaveLength(1);
+        expect(detailBody.documentos[0]).toMatchObject({
+          numero_documento: '123',
+          protocolo_interno_averbacao: 'PI-A',
+          viagens_atuais: [{ id: 'trip-a', numero_viagem: 'RCV-A-001', source: 'MDFE', status: 'ABERTA' }]
+        });
         expect(detailBody.eventos).toHaveLength(1);
         expect(detailBody.referencias_mdfe).toHaveLength(2);
+        expect(detailBody.configuracao).toMatchObject({
+          id: 'cfg-a',
+          version: 1,
+          modo: 'automatico',
+          referencia: 'emissao',
+          janela_principal_segundos: { padrao: 3600 },
+          publicacao_segundos: 7200
+        });
+        expect(detailBody.configuracao).not.toHaveProperty('config_hash');
+        expect(detailBody.configuracao).not.toHaveProperty('source_config');
+        expect(detailBody.configuracao).not.toHaveProperty('created_by');
+        expect(detailBody.manifesto).toMatchObject({
+          averbacao_id: 'mdfe-a',
+          numero_documento: '900',
+          chave_documento: 'MDFE-A',
+          protocolo_interno_averbacao: 'PI-MDFE-A'
+        });
+        expect(detailBody.referencias_mdfe[0].documento_recebido).toMatchObject({
+          averbacao_id: 'ct-a',
+          numero_documento: '123',
+          numero_averbacao: 'AV-A'
+        });
 
         const foreign = await fetch(base + '/api/v1/tenant/rcv-trips/trip-b', { headers });
         expect(foreign.status).toBe(404);
