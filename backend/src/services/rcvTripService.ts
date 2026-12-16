@@ -522,8 +522,6 @@ export class RCVTripService {
   }
 
   static refreshPublicationForPolicy(policyId: string, at: string): RCVTrip[] {
-    const config = this.currentConfig(policyId);
-    if (!config) return [];
     const trips = dbStore.rcvTrips.filter(
       (trip) => trip.policy_id === policyId && trip.status === 'ABERTA'
     );
@@ -535,5 +533,23 @@ export class RCVTripService {
     }
     if (changed) dbStore.persist();
     return trips;
+  }
+
+  static refreshAllPublication(at = new Date().toISOString()): {
+    checked: number;
+    closed: number;
+  } {
+    const instant = finiteDate(at);
+    if (!instant) throw new Error('Instante inválido para atualização de publicação RC-V.');
+
+    const openTrips = dbStore.rcvTrips.filter((trip) => trip.status === 'ABERTA');
+    let closed = 0;
+    for (const trip of openTrips) {
+      const before = trip.status;
+      this.refreshPublication(trip, instant.iso);
+      if (before === 'ABERTA' && trip.status === 'FECHADA') closed += 1;
+    }
+    if (closed > 0) dbStore.persist();
+    return { checked: openTrips.length, closed };
   }
 }
