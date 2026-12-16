@@ -9,6 +9,9 @@ import { requirePermission } from '../middleware/rbacMiddleware';
 import { policyPertenceAoAtor, tenantPertenceAoAtor } from './adminHelpers';
 import { criarNotificacaoSeRetroativa } from './partnerNotifications';
 import { CancelamentoService } from '../services/cancelamento';
+import { InsurerDispatchService } from '../services/insurerDispatchService';
+import { RCVReplicationService } from '../services/rcvReplicationService';
+import { RCVTripService } from '../services/rcvTripService';
 import { parseSuspensionDate } from '../utils/suspensionDate';
 
 /**
@@ -482,16 +485,46 @@ router.post('/averbacoes/:id/decidir', requirePermission('apolices', 'editar'), 
     return res.json({ status: 'sucesso', averbacao });
   }
 
-  // Aprovar: gera número de averbação de verdade, igual ao motor faria em caso de sucesso.
+  // Aprovar libera a decisão interna. Em produção real, ainda é obrigatório obter ACK externo:
+  // a rota NÃO pode transformar aprovação humana em confirmação da seguradora.
   const policy = dbStore.policies.find((p) => p.id === averbacao.policy_id)!;
+  const tenant = dbStore.tenants.find((t) => t.id === averbacao.tenant_id);
   const timestampISO = new Date().toISOString();
-  const numeroAverbacao = `AVB-${policy.ramo}-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
   averbacao.status = 'SUCESSO';
-  averbacao.numero_averbacao = numeroAverbacao;
   averbacao.codigo_resposta = 'SUC-2000';
-  averbacao.mensagem_resposta = `Averbação aprovada manualmente após pendência (${averbacao.motivo_pendencia}). Número: ${numeroAverbacao}.`;
   averbacao.timestamp = timestampISO;
+
+  const precisaAckExterno =
+    tenant?.ambiente === 'producao' && averbacao.tp_amb_sefaz !== 2;
+
+  if (precisaAckExterno) {
+    averbacao.mensagem_resposta =
+      `Averbação aprovada manualmente após pendência (${averbacao.motivo_pendencia}); aguardando confirmação externa da seguradora.`;
+    dbStore.persist();
+    InsurerDispatchService.queueValidatedAverbacao(averbacao.id);
+    return res.json({ status: 'sucesso', averbacao });
+  }
+
+  const numeroAverbacao = `AVB-${policy.ramo}-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  averbacao.numero_averbacao = numeroAverbacao;
+  averbacao.mensagem_resposta =
+    `Averbação aprovada manualmente após pendência (${averbacao.motivo_pendencia}). Número: ${numeroAverbacao}.`;
   dbStore.persist();
+
+  if (policy.ramo === 'RCV') {
+    try {
+      RCVTripService.confirmAcceptedAverbacao(averbacao.id, timestampISO);
+    } catch (error) {
+      console.error('[rcv] Falha ao compor viagem após aprovação manual.', error);
+    }
+  } else if (policy.ramo === 'RCTRC' || policy.ramo === 'RCDC') {
+    try {
+      RCVReplicationService.replicateFromAccepted(averbacao.id);
+    } catch (error) {
+      console.error('[rcv] Falha ao replicar 54/55 para 59 após aprovação manual.', error);
+    }
+  }
+
   return res.json({ status: 'sucesso', averbacao });
 });
 
