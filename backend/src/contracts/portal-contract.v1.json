@@ -1,0 +1,225 @@
+{
+  "contract": "arckatech-portals",
+  "version": "2026-12-16.1",
+  "compatibility": "additive-only-within-v1",
+  "generated_at": "2026-12-16",
+  "enums": {
+    "averbacao_status": [
+      "SUCESSO",
+      "ERRO",
+      "PENDENTE_APROVACAO",
+      "CANCELADO_NAO_AVERBADO",
+      "CANCELADO"
+    ],
+    "rcv_trip_status": [
+      "ABERTA",
+      "FECHADA",
+      "SUBSTITUIDA",
+      "CANCELADA"
+    ],
+    "rcv_trip_source": [
+      "INFERRED",
+      "MDFE"
+    ],
+    "rcv_trip_link_status": [
+      "VIGENTE",
+      "SUBSTITUIDO",
+      "DESVINCULADO"
+    ],
+    "rcv_reference_source": [
+      "EMISSAO",
+      "AUTORIZACAO_SEFAZ",
+      "EMISSAO_FALLBACK_SEFAZ"
+    ],
+    "migration_request_status": [
+      "SOLICITADA",
+      "DOCUMENTACAO_EM_ANALISE",
+      "PROGRAMADA",
+      "EFETIVADA",
+      "RECUSADA"
+    ]
+  },
+  "routes": {
+    "insured_portal": [
+      {
+        "method": "GET",
+        "path": "/api/v1/tenant/policies",
+        "response": "TenantPoliciesResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/tenant/averbacoes",
+        "response": "TenantAverbacoesResponse"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/tenant/importar-lote",
+        "response": "TenantImportBatchResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/tenant/recovery-pendentes",
+        "response": "TenantRecoveryPendenciasResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/tenant/rcv-trips",
+        "response": "RcvTripListResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/tenant/rcv-trips/:id",
+        "response": "RcvTripDetailResponse"
+      }
+    ],
+    "insurer_portal": [
+      {
+        "method": "GET",
+        "path": "/api/v1/admin/insurer-rcv-trips",
+        "response": "RcvTripListResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/admin/insurer-rcv-trips/:id",
+        "response": "RcvTripDetailResponse"
+      },
+      {
+        "method": "GET",
+        "path": "/api/v1/admin/policy-liberation-codes",
+        "response": "LiberationCodeListResponse"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/admin/policy-liberation-codes",
+        "response": "LiberationCodeMutationResponse"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/v1/admin/policy-liberation-codes/:id",
+        "response": "LiberationCodeMutationResponse"
+      },
+      {
+        "method": "DELETE",
+        "path": "/api/v1/admin/policy-liberation-codes/:id",
+        "response": "SuccessResponse"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/v1/admin/insured-profile/:tenantId",
+        "response": "InsuredProfileAtomicResponse"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/admin/onboarding/migration-requests/:id/target-policies",
+        "response": "MigrationTargetPoliciesResponse"
+      }
+    ]
+  },
+  "schemas": {
+    "RcvTripListItem": {
+      "required": [
+        "id",
+        "numero_viagem",
+        "tenant_id",
+        "policy_id",
+        "source",
+        "status",
+        "version",
+        "origin_uf",
+        "destination_uf",
+        "config_version_id",
+        "config_version",
+        "first_acceptance_at",
+        "updated_after_close_count",
+        "created_at",
+        "updated_at",
+        "documentos_vigentes",
+        "documentos_historicos",
+        "valor_carga_vigente",
+        "referencias_mdfe",
+        "referencias_mdfe_nao_recebidas"
+      ],
+      "optional": [
+        "reference_at",
+        "billing_competence",
+        "reference_source",
+        "manifest_averbacao_id",
+        "manifest_document_key",
+        "publication_due_at",
+        "initial_published_at",
+        "last_updated_after_close_at",
+        "numero_apolice",
+        "segurado_nome",
+        "seguradora_nome"
+      ]
+    },
+    "RcvTripDocument": {
+      "required": [
+        "id",
+        "trip_id",
+        "tenant_id",
+        "policy_id",
+        "averbacao_id",
+        "document_type",
+        "document_key",
+        "status",
+        "source",
+        "accepted_at",
+        "config_version_id",
+        "linked_at"
+      ],
+      "optional": [
+        "principal_timestamp",
+        "reference_source",
+        "route_class",
+        "origin_uf",
+        "destination_uf",
+        "origin_municipality",
+        "destination_municipality",
+        "unlinked_at",
+        "unlink_reason",
+        "averbacao_status",
+        "numero_averbacao",
+        "protocolo_interno_averbacao",
+        "numero_documento",
+        "timestamp_averbacao",
+        "cancelado_em",
+        "valor_carga",
+        "viagens_atuais"
+      ]
+    },
+    "LiberationCode": {
+      "required": [
+        "id",
+        "policy_id",
+        "codigo",
+        "validade",
+        "usos_realizados",
+        "ativo",
+        "created_at"
+      ],
+      "optional": [
+        "usos_maximos",
+        "valor_carga_liberado",
+        "valor_cobertura_adicional_liberado"
+      ]
+    },
+    "MigrationTargetPolicyInput": {
+      "required": [
+        "ramo",
+        "numero_apolice",
+        "broker_id"
+      ],
+      "optional": [
+        "co_broker_id",
+        "assessoria_id",
+        "vigencia_inicio",
+        "vigencia_fim",
+        "lmi",
+        "permitir_inativo_vencido",
+        "aceita_averbacao_como_destinatario",
+        "codigo_interno_seguradora"
+      ]
+    }
+  }
+}
