@@ -1,46 +1,47 @@
 # ARCKATECH
 
-API de Averbação de Seguros de Carga (RCTRC, RCDC, RCV) + Portal de Gestão.
+Backend e ecossistema de averbação de seguros de carga para RCTRC, RCDC e RCV.
 
-## ⚠️ Estado deste repositório
+## Estado do repositório
 
-Este projeto contém a **camada de infraestrutura** (Docker, Nginx, CI, estrutura de
-pastas) já revisada e corrigida, mais um **esqueleto funcional mínimo** de backend
-(Express + healthcheck) e frontend (Vite + React) — o suficiente para subir os
-containers, validar a rede entre eles e fazer o primeiro deploy de ponta a ponta.
+Este repositório **não é mais um esqueleto**. O backend possui motor de averbação, multitenancy, regras por apólice, ingestão multicanal, conectores fiscais, recuperação de pendências, auditoria, suporte, Test Lab e despacho para seguradora externa.
 
-A regra de negócio completa (motor de averbação, engine de regras dinâmicas,
-parser de CT-e/NF-e/NFS-e, response_templates, multi-tenant, simulador de lote
-multi-cliente etc.) descrita no plano de arquitetura ainda precisa ser
-implementada dentro de `backend/src/` e `frontend/src/`, seguindo a estrutura de
-pastas já definida em `backend/src/services/` (a criar) e `backend/src/routes/`.
+O foco atual é completar os blocos que ficaram posteriores ao núcleo já entregue: motor real de viagens RC-V, persistência transacional definitiva, homologação SEFAZ/seguradora externa e novos contratos operacionais de pendências.
+
+Veja:
+
+- `backend/docs/product/BACKEND_CURRENT_STATE.md`
+- `backend/docs/product/BACKEND_GAP_MATRIX.md`
+- `backend/docs/product/PORTAL_CONTRACTS.md`
+- `backend/docs/product/RCV_REQUIREMENTS.md`
+
+## Gate de qualidade
+
+O CI valida backend, frontend, Test Lab e smoke/E2E configurados no workflow. Evoluções do motor não devem reduzir o gate atual; novos domínios devem adicionar regressões próprias.
 
 ## Rodando localmente
 
 ```bash
 cp .env.example .env
-# edite o .env e gere os segredos indicados nos comentários
+# configure somente credenciais de desenvolvimento/homologação
 docker compose up --build
 ```
 
 - API: http://localhost:3000/health
-- Portal: http://localhost:5173
+- Portal interno: http://localhost:5173
 
-## Estrutura
+## Estrutura principal
 
-```
+```text
 ARCKATECH/
-├── .github/workflows/ci.yml
-├── backend/            # API (Node.js/Express) + worker (BullMQ)
-├── frontend/           # Portal de Gestão (Vite + React)
-├── nginx/               # Reverse proxy + TLS (produção)
-├── docker-compose.yml       # ambiente de desenvolvimento
-├── docker-compose.prod.yml  # ambiente de produção (VPS)
-├── .env.example              # template de variáveis (dev)
-└── .env.production.example   # template de variáveis (prod)
+├── backend/              # API, domínio, serviços, workers e Test Lab
+├── frontend/             # portal interno/laboratório
+├── nginx/
+├── .github/workflows/
+├── docker-compose.yml
+└── docker-compose.prod.yml
 ```
 
-## Deploy em produção
+## Segurança
 
-Ver instruções passo a passo no chat/orientação fornecida junto com este
-projeto (GitHub → Easypanel/Hostinger → primeiros testes).
+Segredos reais não devem ser versionados. Integrações externas de produção devem usar configuração de ambiente e contratos server-side.
