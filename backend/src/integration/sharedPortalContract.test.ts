@@ -5,13 +5,20 @@ import portalContract from '../contracts/portal-contract.v1.json';
 describe('Shared portal contract v1', () => {
   it('mantém os enums críticos alinhados ao domínio atual', () => {
     expect(portalContract.contract).toBe('arckatech-portals');
-    expect(portalContract.version).toBe('2026-12-16.1');
+    expect(portalContract.version).toBe('2026-12-16.2');
     expect(portalContract.enums.averbacao_status).toEqual([
       'SUCESSO',
       'ERRO',
       'PENDENTE_APROVACAO',
+      'PENDENTE_ENVIO',
       'CANCELADO_NAO_AVERBADO',
       'CANCELADO'
+    ]);
+    expect(portalContract.enums.averbacao_result_status).toEqual([
+      'sucesso',
+      'erro',
+      'aviso',
+      'pendente'
     ]);
     expect(portalContract.enums.rcv_trip_status).toEqual([
       'ABERTA',
@@ -49,6 +56,7 @@ describe('Shared portal contract v1', () => {
       (route) => `${route.method} ${route.path}`
     );
 
+    expect(insurer).toContain('GET /api/v1/admin/insurer-averbacoes');
     expect(insurer).toContain('GET /api/v1/admin/insurer-rcv-trips');
     expect(insurer).toContain('PUT /api/v1/admin/insured-profile/:tenantId');
     expect(insurer).toContain(
