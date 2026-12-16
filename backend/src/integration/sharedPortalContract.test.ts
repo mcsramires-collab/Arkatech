@@ -5,7 +5,7 @@ import portalContract from '../contracts/portal-contract.v1.json';
 describe('Shared portal contract v1', () => {
   it('mantém os enums críticos alinhados ao domínio atual', () => {
     expect(portalContract.contract).toBe('arckatech-portals');
-    expect(portalContract.version).toBe('2026-12-16.5');
+    expect(portalContract.version).toBe('2026-12-16.6');
     expect(portalContract.enums.averbacao_status).toEqual([
       'SUCESSO',
       'ERRO',
@@ -48,6 +48,12 @@ describe('Shared portal contract v1', () => {
     );
     expect(portalContract.schemas.RCVNormalizedInputContext.optional).toEqual(
       expect.arrayContaining(['plates_invalid', 'drivers_invalid'])
+    );
+    expect(portalContract.schemas.RcvTripDocument.optional).toEqual(
+      expect.arrayContaining(['transport_type'])
+    );
+    expect(portalContract.schemas.RCVNormalizedInputContext.optional).toEqual(
+      expect.arrayContaining(['transport_validation_error'])
     );
     expect(portalContract.schemas.Averbacao.optional).toEqual(
       expect.arrayContaining([

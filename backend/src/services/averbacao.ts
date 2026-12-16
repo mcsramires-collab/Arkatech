@@ -22,6 +22,7 @@ import { PolicyFinancialLimitsService } from './policyFinancialLimits';
 import { DocumentTitularityService } from './documentTitularity';
 import { RCVTripService } from './rcvTripService';
 import { RCVMethodBService } from './rcvMethodB';
+import { RCVTransportService } from './rcvTransportService';
 
 export interface AverbacaoRequestDTO {
   tenant_id: string;
@@ -532,29 +533,15 @@ export class AverbacaoService {
         .filter((item) => item.policy_id === policy!.id)
         .sort((a, b) => b.version - a.version)[0];
 
-      if (rcvConfig?.modo === 'embarque') {
-        const attemptedAt = new Date(now()).toISOString();
-        const methodB = RCVMethodBService.validate(dto.rcv_context, rcvConfig, attemptedAt);
-        normalizedRcvContext = methodB.context;
-        if (!methodB.ok) {
-          const replacements = {
-            DATA_EMBARQUE: methodB.context.boarding_input_raw ?? 'não informada',
-            PRAZO_LIMITE: methodB.deadline_iso ?? 'não aplicável'
-          };
-          const fmt = ResponseEngine.formatResponse(methodB.code, replacements);
+      if (rcvConfig) {
+        const transport = RCVTransportService.validate(dto.rcv_context, rcvConfig);
+        normalizedRcvContext =
+          Object.keys(transport.context).length > 0 ? transport.context : undefined;
+        if (!transport.ok) {
+          const fmt = ResponseEngine.formatResponse(transport.code, {});
           regrasAplicadas.push(
-            `RC-V Método B recusado: ${methodB.code}.`
+            `RC-V transporte recusado: ${transport.context.transport_validation_error ?? 'INVALID'}.`
           );
-          if (methodB.context.plates_invalid?.length) {
-            regrasAplicadas.push(
-              `RC-V Método B: placas inválidas auditadas: ${methodB.context.plates_invalid.join(', ')}.`
-            );
-          }
-          if (methodB.context.drivers_invalid?.length) {
-            regrasAplicadas.push(
-              `RC-V Método B: motoristas inválidos auditados: ${methodB.context.drivers_invalid.join(', ')}.`
-            );
-          }
           const registro = this.persistErro(
             tenant,
             policy,
@@ -562,25 +549,74 @@ export class AverbacaoService {
             rawXmlRecord.id,
             fmt,
             regrasAplicadas,
-            methodB.context
+            transport.context
           );
-          return this.erro(methodB.code, replacements, {
+          return this.erro(transport.code, {}, {
             averbacao_id: registro.id,
             protocolo_interno_averbacao: registro.protocolo_interno_averbacao
           });
         }
-        regrasAplicadas.push(
-          `RC-V Método B: embarque normalizado em ${methodB.context.boarding?.instant_utc} (${methodB.context.boarding?.interpretation}).`
-        );
-        if (methodB.context.plates_invalid?.length) {
+        if (transport.context.transport_type) {
           regrasAplicadas.push(
-            `RC-V Método B: placas inválidas ignoradas com auditoria: ${methodB.context.plates_invalid.join(', ')}.`
+            rcvConfig.exigir_tag_transporte
+              ? `RC-V: tipo de transporte ${transport.context.transport_type} validado entre os tipos habilitados.`
+              : `RC-V: tipo de transporte ${transport.context.transport_type} registrado sem aplicar restrição por tipo.`
           );
         }
-        if (methodB.context.drivers_invalid?.length) {
+
+        if (rcvConfig.modo === 'embarque') {
+          const attemptedAt = new Date(now()).toISOString();
+          const methodB = RCVMethodBService.validate(dto.rcv_context, rcvConfig, attemptedAt);
+          normalizedRcvContext = {
+            ...(normalizedRcvContext ?? {}),
+            ...methodB.context
+          };
+          if (!methodB.ok) {
+            const replacements = {
+              DATA_EMBARQUE: methodB.context.boarding_input_raw ?? 'não informada',
+              PRAZO_LIMITE: methodB.deadline_iso ?? 'não aplicável'
+            };
+            const fmt = ResponseEngine.formatResponse(methodB.code, replacements);
+            regrasAplicadas.push(
+              `RC-V Método B recusado: ${methodB.code}.`
+            );
+            if (methodB.context.plates_invalid?.length) {
+              regrasAplicadas.push(
+                `RC-V Método B: placas inválidas auditadas: ${methodB.context.plates_invalid.join(', ')}.`
+              );
+            }
+            if (methodB.context.drivers_invalid?.length) {
+              regrasAplicadas.push(
+                `RC-V Método B: motoristas inválidos auditados: ${methodB.context.drivers_invalid.join(', ')}.`
+              );
+            }
+            const registro = this.persistErro(
+              tenant,
+              policy,
+              parsedDoc,
+              rawXmlRecord.id,
+              fmt,
+              regrasAplicadas,
+              normalizedRcvContext
+            );
+            return this.erro(methodB.code, replacements, {
+              averbacao_id: registro.id,
+              protocolo_interno_averbacao: registro.protocolo_interno_averbacao
+            });
+          }
           regrasAplicadas.push(
-            `RC-V Método B: motoristas inválidos ignorados com auditoria: ${methodB.context.drivers_invalid.join(', ')}.`
+            `RC-V Método B: embarque normalizado em ${methodB.context.boarding?.instant_utc} (${methodB.context.boarding?.interpretation}).`
           );
+          if (methodB.context.plates_invalid?.length) {
+            regrasAplicadas.push(
+              `RC-V Método B: placas inválidas ignoradas com auditoria: ${methodB.context.plates_invalid.join(', ')}.`
+            );
+          }
+          if (methodB.context.drivers_invalid?.length) {
+            regrasAplicadas.push(
+              `RC-V Método B: motoristas inválidos ignorados com auditoria: ${methodB.context.drivers_invalid.join(', ')}.`
+            );
+          }
         }
       }
     }

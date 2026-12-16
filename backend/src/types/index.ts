@@ -875,6 +875,7 @@ export interface RCVNormalizedInputContext {
   boarding_input_raw?: string;
   boarding_validation_error?: 'MISSING' | 'INVALID' | 'DEADLINE_EXCEEDED';
   transport_type?: RCVTipoTransporte;
+  transport_validation_error?: 'MISSING' | 'INVALID' | 'NOT_ALLOWED';
   /** Valores válidos normalizados; inválidos adicionais ficam separados para auditoria. */
   plates?: string[];
   plates_invalid?: string[];
@@ -1009,6 +1010,8 @@ export interface RCVTripDocumentLink {
   /** Identificadores válidos normalizados usados na composição Método B (RF-RCV-055). */
   plates?: string[];
   drivers?: string[];
+  /** Tipo canônico validado no aceite 59; não é critério de agrupamento. */
+  transport_type?: RCVTipoTransporte;
   reference_source?: RCVReferenceSource;
   route_class?: RCVRouteClass;
   origin_uf?: string;

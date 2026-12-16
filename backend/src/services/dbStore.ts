@@ -759,6 +759,22 @@ class DBStore {
         orientacao_correcao:
           'Informe ao menos um CPF ou CNPJ válido do motorista. Pontuação e espaços são normalizados; valores adicionais inválidos são mantidos somente para auditoria.',
         updated_at: new Date().toISOString()
+      },
+      {
+        id: uuidv4(),
+        codigo: 'ERR-RCV-031-TRANSPORTE',
+        tipo: 'erro',
+        categoria: 'APOLICE',
+        texto_padrao:
+          'RC-V: tipo de transporte ausente, inválido ou não aceito pela configuração da apólice.',
+        texto_customizado:
+          'RC-V: tipo de transporte ausente, inválido ou não aceito pela configuração da apólice.',
+        placeholders: [],
+        explicacao_nao_tecnica:
+          'A apólice RC-V exige a identificação do tipo de transporte e o valor informado não atende à configuração vigente.',
+        orientacao_correcao:
+          'Informe no contexto canônico um dos tipos ETC, CTC, TAC ou Transporte Próprio habilitados na apólice. O backend não inventa tags de XML/TMS; o mapeamento de origem segue TM-02/C-30.',
+        updated_at: new Date().toISOString()
       }
     ];
   }
