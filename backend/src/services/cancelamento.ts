@@ -4,6 +4,7 @@ import { Averbacao } from '../types';
 import { XMLParserService } from './xmlParser';
 import { RuleEngineService } from './ruleEngine';
 import { ResponseEngine } from './responseEngine';
+import { RCVTripService } from './rcvTripService';
 
 export interface CancelamentoResultDTO {
   status: 'sucesso' | 'erro';
@@ -110,11 +111,22 @@ export class CancelamentoService {
       return { status: 'erro', codigo: fmt.codigo, mensagem: fmt.mensagem };
     }
 
+    const canceladoEm = new Date().toISOString();
     averbacaoAnterior.status = 'CANCELADO';
     averbacaoAnterior.protocolo_cancelamento_sefaz = parsed.protocoloEvento;
     averbacaoAnterior.justificativa_cancelamento = parsed.justificativa;
-    averbacaoAnterior.cancelado_em = new Date().toISOString();
+    averbacaoAnterior.cancelado_em = canceladoEm;
     averbacaoAnterior.cancelado_por = requisitante;
+
+    // O cancelamento fiscal é a fonte da verdade. O reflexo em viagens RC-V é aplicado no mesmo
+    // ciclo de persistência, sem desfazer o cancelamento caso uma futura evolução do domínio
+    // de viagens tenha alguma inconsistência inesperada.
+    try {
+      RCVTripService.applyCancellation(averbacaoAnterior.id, canceladoEm);
+    } catch (error) {
+      console.error('[rcv] Falha ao refletir cancelamento fiscal na viagem.', error);
+    }
+
     dbStore.persist();
 
     const fmt = ResponseEngine.formatResponse('SUC-2002', {
