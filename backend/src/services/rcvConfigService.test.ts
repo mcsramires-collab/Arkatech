@@ -164,6 +164,50 @@ describe('RCVConfigService', () => {
       .toThrow('pelo menos um tipo de transporte');
   });
 
+  it('aceita os tetos exatos de 2h/12h/24h por trajeto (RF-RCV-057)', () => {
+    const config = baseConfig();
+    config['rcv:composicao-v2'].porTrajeto = true;
+    config['rcv:composicao-v2'].principal.municipal = { valor: '2', unidade: 'Horas' };
+    config['rcv:composicao-v2'].principal.intraestadual = { valor: '12', unidade: 'Horas' };
+    config['rcv:composicao-v2'].principal.interestadual = { valor: '24', unidade: 'Horas' };
+    config['rcv:composicao-v2'].publicacao = { valor: '24', unidade: 'Horas' };
+
+    const normalized = RCVConfigService.validateAndNormalize('policy-rcv', config);
+
+    expect(normalized.janela_principal_segundos.municipal).toBe(7200);
+    expect(normalized.janela_principal_segundos.intraestadual).toBe(43200);
+    expect(normalized.janela_principal_segundos.interestadual).toBe(86400);
+  });
+
+  it('rejeita janela municipal acima de 2h quando por trajeto está ativo', () => {
+    const config = baseConfig();
+    config['rcv:composicao-v2'].porTrajeto = true;
+    config['rcv:composicao-v2'].principal.municipal = { valor: '121', unidade: 'Minutos' };
+    config['rcv:composicao-v2'].publicacao = { valor: '24', unidade: 'Horas' };
+
+    expect(() => RCVConfigService.validateAndNormalize('policy-rcv', config))
+      .toThrow('janela municipal não pode exceder 2h');
+  });
+
+  it('rejeita janela intermunicipal acima de 12h quando por trajeto está ativo', () => {
+    const config = baseConfig();
+    config['rcv:composicao-v2'].porTrajeto = true;
+    config['rcv:composicao-v2'].principal.intraestadual = { valor: '721', unidade: 'Minutos' };
+    config['rcv:composicao-v2'].publicacao = { valor: '24', unidade: 'Horas' };
+
+    expect(() => RCVConfigService.validateAndNormalize('policy-rcv', config))
+      .toThrow('janela intermunicipal na mesma UF não pode exceder 12h');
+  });
+
+  it('rejeita janela única acima de 24h', () => {
+    const config = baseConfig();
+    config['rcv:composicao-v2'].principal.padrao = { valor: '1441', unidade: 'Minutos' };
+    config['rcv:composicao-v2'].publicacao = { valor: '25', unidade: 'Horas' };
+
+    expect(() => RCVConfigService.validateAndNormalize('policy-rcv', config))
+      .toThrow('janela única não pode exceder 24h');
+  });
+
   it('usa erro de validação específico para payload inválido', () => {
     expect(() => RCVConfigService.validateAndNormalize('policy-rcv', {
       ...baseConfig(),

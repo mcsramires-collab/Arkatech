@@ -48,7 +48,8 @@ import {
   RCVPolicyConfigVersion,
   RCVTrip,
   RCVTripDocumentLink,
-  RCVTripEvent
+  RCVTripEvent,
+  RCVMdfeReference
 } from '../types';
 
 class DBStore {
@@ -110,6 +111,7 @@ class DBStore {
   public rcvTrips: RCVTrip[] = [];
   public rcvTripDocumentLinks: RCVTripDocumentLink[] = [];
   public rcvTripEvents: RCVTripEvent[] = [];
+  public rcvMdfeReferences: RCVMdfeReference[] = [];
 
   // Por padrão, grava dentro da própria pasta de build (comportamento antigo, ok para dev local).
   // Em produção, defina a env var DATA_DIR apontando para um diretório com volume persistente
@@ -168,6 +170,7 @@ class DBStore {
         this.rcvTrips = parsed.rcvTrips || [];
         this.rcvTripDocumentLinks = parsed.rcvTripDocumentLinks || [];
         this.rcvTripEvents = parsed.rcvTripEvents || [];
+        this.rcvMdfeReferences = parsed.rcvMdfeReferences || [];
         this.delegationExceptions = parsed.delegationExceptions || [];
         this.policyCoverageValues = parsed.policyCoverageValues || [];
         this.supportTickets = (parsed.supportTickets || []).map((ticket: any) => ({
@@ -275,6 +278,7 @@ class DBStore {
             rcvTrips: this.rcvTrips,
             rcvTripDocumentLinks: this.rcvTripDocumentLinks,
             rcvTripEvents: this.rcvTripEvents,
+            rcvMdfeReferences: this.rcvMdfeReferences,
             delegationExceptions: this.delegationExceptions,
             policyCoverageValues: this.policyCoverageValues,
             supportTickets: this.supportTickets,

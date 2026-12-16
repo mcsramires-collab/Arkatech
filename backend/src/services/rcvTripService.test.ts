@@ -80,6 +80,7 @@ function resetState(config: ReturnType<typeof businessConfig>): RCVPolicyConfigV
   dbStore.rcvTrips = [];
   dbStore.rcvTripDocumentLinks = [];
   dbStore.rcvTripEvents = [];
+  dbStore.rcvMdfeReferences = [];
   const captured = RCVConfigService.captureFromBusinessSettings('policy-rcv', config, 'test');
   if (!captured) throw new Error('Config RC-V não capturada.');
   return captured.version;
@@ -95,6 +96,9 @@ function accepted(params: {
   destinationUf?: string;
   originMunicipality?: string;
   destinationMunicipality?: string;
+  key?: string;
+  referencedCteKeys?: string[];
+  referencedNfeKeys?: string[];
 }): Averbacao {
   const type = params.type ?? 'CTE';
   const rawId = `raw-${params.id}`;
@@ -103,7 +107,7 @@ function accepted(params: {
     tenant_id: 'tenant-1',
     content_xml: JSON.stringify({
       tipoDocumento: type,
-      chaveDocumento: `KEY-${params.id}`,
+      chaveDocumento: params.key ?? `KEY-${params.id}`,
       numeroDocumento: params.id,
       valorCarga: 1000,
       dataEmissao: params.emission,
@@ -112,6 +116,8 @@ function accepted(params: {
       ufDestino: params.destinationUf ?? 'SP',
       municipioOrigem: params.originMunicipality ?? 'Campinas',
       municipioDestino: params.destinationMunicipality ?? 'Campinas',
+      referencedCteKeys: params.referencedCteKeys ?? [],
+      referencedNfeKeys: params.referencedNfeKeys ?? [],
       tpAmbSefaz: 2
     }),
     hash_sha256: `hash-${params.id}`,
@@ -134,7 +140,7 @@ function accepted(params: {
     regras_internas_aplicadas: [],
     tp_amb_sefaz: 2,
     tipo_documento: type,
-    chave_documento: `KEY-${params.id}`,
+    chave_documento: params.key ?? `KEY-${params.id}`,
     numero_documento: params.id,
     raw_xml_id: rawId,
     ambiente: 'teste',
@@ -262,6 +268,58 @@ describe('RCVTripService — método A', () => {
     });
   });
 
+  it('mantém o snapshot da criação da viagem quando a configuração é apertada depois (RF-RCV-044)', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      const v1 = resetState(businessConfig({ windowMinutes: 40, publicationMinutes: 60 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      expect(first.trip?.config_version_id).toBe(v1.id);
+
+      const captured = RCVConfigService.captureFromBusinessSettings(
+        'policy-rcv',
+        businessConfig({ windowMinutes: 20, publicationMinutes: 60 }),
+        'config-change'
+      );
+      expect(captured?.version.version).toBe(2);
+
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:30:00-03:00', acceptedAt: '2026-11-10T08:05:00-03:00' });
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+
+      expect(second.status).toBe('LINKED');
+      expect(second.trip?.id).toBe(first.trip?.id);
+      expect(second.link?.config_version_id).toBe(v1.id);
+
+      const cDoc = accepted({ id: 'C', emission: '2026-11-10T10:00:00-03:00', acceptedAt: '2026-11-10T08:06:00-03:00' });
+      const third = RCVTripService.confirmAcceptedAverbacao(cDoc.id);
+      expect(third.status).toBe('CREATED');
+      expect(third.trip?.config_version).toBe(2);
+      expect(third.trip?.config_version_id).toBe(captured?.version.id);
+    });
+  });
+
+  it('não amplia viagem antiga quando a configuração nova fica mais permissiva (RF-RCV-044)', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      const v1 = resetState(businessConfig({ windowMinutes: 20, publicationMinutes: 60 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      expect(first.trip?.config_version_id).toBe(v1.id);
+
+      const captured = RCVConfigService.captureFromBusinessSettings(
+        'policy-rcv',
+        businessConfig({ windowMinutes: 40, publicationMinutes: 60 }),
+        'config-change'
+      );
+
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:30:00-03:00', acceptedAt: '2026-11-10T08:05:00-03:00' });
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+
+      expect(second.status).toBe('CREATED');
+      expect(second.trip?.id).not.toBe(first.trip?.id);
+      expect(second.trip?.config_version_id).toBe(captured?.version.id);
+      expect(dbStore.rcvTrips).toHaveLength(2);
+    });
+  });
+
   it('desempata pela menor distância ao documento vigente mais próximo', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig({ windowMinutes: 60, publicationMinutes: 180 }));
@@ -302,6 +360,29 @@ describe('RCVTripService — método A', () => {
       expect(linkA.reference_source).toBe('AUTORIZACAO_SEFAZ');
       expect(linkA.principal_timestamp).toBe('2026-11-10T11:20:00.000Z');
       expect(linkB.reference_source).toBe('EMISSAO_FALLBACK_SEFAZ');
+    });
+  });
+
+  it('recalcula data de referência e competência pela menor data principal vigente (RF-RCV-058)', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({ windowMinutes: 40 }));
+      const december = accepted({
+        id: 'DEC',
+        emission: '2026-12-01T00:10:00-03:00',
+        acceptedAt: '2026-12-01T00:11:00-03:00'
+      });
+      const november = accepted({
+        id: 'NOV',
+        emission: '2026-11-30T23:50:00-03:00',
+        acceptedAt: '2026-12-01T00:12:00-03:00'
+      });
+
+      const trip = RCVTripService.confirmAcceptedAverbacao(december.id).trip!;
+      expect(trip.billing_competence).toBe('2026-12');
+
+      RCVTripService.confirmAcceptedAverbacao(november.id);
+      expect(trip.reference_at).toBe('2026-12-01T02:50:00.000Z');
+      expect(trip.billing_competence).toBe('2026-11');
     });
   });
 
@@ -392,20 +473,176 @@ describe('RCVTripService — método A', () => {
     });
   });
 
-  it('deixa MDF-e para a etapa de reconciliação soberana', async () => {
+  it('MDF-e substitui parcialmente apenas a chave explicitamente referenciada', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({ windowMinutes: 40 }));
+      const ct1 = accepted({ id: 'CT1', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const ct2 = accepted({ id: 'CT2', emission: '2026-11-10T08:10:00-03:00', acceptedAt: '2026-11-10T08:01:00-03:00' });
+      const inferred = RCVTripService.confirmAcceptedAverbacao(ct1.id).trip!;
+      RCVTripService.confirmAcceptedAverbacao(ct2.id);
+
+      const mdfe = accepted({
+        id: 'MDFE-P',
+        type: 'MDFE',
+        emission: '2026-11-10T09:00:00-03:00',
+        acceptedAt: '2026-11-10T09:00:00-03:00',
+        referencedCteKeys: [ct1.chave_documento]
+      });
+      const result = RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+
+      expect(result.reason).toBe('MDFE_RECONCILED');
+      expect(result.trip?.source).toBe('MDFE');
+      expect(inferred.status).not.toBe('SUBSTITUIDA');
+      const oldCt1 = dbStore.rcvTripDocumentLinks.find(
+        (link) => link.trip_id === inferred.id && link.averbacao_id === ct1.id
+      );
+      const oldCt2 = dbStore.rcvTripDocumentLinks.find(
+        (link) => link.trip_id === inferred.id && link.averbacao_id === ct2.id
+      );
+      expect(oldCt1?.status).toBe('SUBSTITUIDO');
+      expect(oldCt2?.status).toBe('VIGENTE');
+      expect(dbStore.rcvTripDocumentLinks.some(
+        (link) => link.trip_id === result.trip?.id && link.averbacao_id === ct1.id && link.status === 'VIGENTE'
+      )).toBe(true);
+      expect(dbStore.rcvTripDocumentLinks.some((link) => link.averbacao_id === mdfe.id)).toBe(false);
+    });
+  });
+
+  it('MDF-e marca viagem inferida como SUBSTITUIDA quando remove todos os vínculos vigentes', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig());
+      const ct = accepted({ id: 'CT', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const inferred = RCVTripService.confirmAcceptedAverbacao(ct.id).trip!;
+      const oldLinkId = dbStore.rcvTripDocumentLinks.find((link) => link.averbacao_id === ct.id)!.id;
+
       const mdfe = accepted({
-        id: 'MDFE',
+        id: 'MDFE-T',
+        type: 'MDFE',
+        emission: '2026-11-10T09:00:00-03:00',
+        acceptedAt: '2026-11-10T09:00:00-03:00',
+        referencedCteKeys: [ct.chave_documento]
+      });
+      RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+
+      expect(inferred.status).toBe('SUBSTITUIDA');
+      expect(dbStore.rcvTripDocumentLinks.find((link) => link.id === oldLinkId)?.status).toBe('SUBSTITUIDO');
+      expect(dbStore.rcvTripEvents.some(
+        (event) => event.trip_id === inferred.id && event.event_type === 'TRIP_SUBSTITUTED'
+      )).toBe(true);
+    });
+  });
+
+  it('MDF-e consolida documentos vindos de viagens inferidas diferentes', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({ windowMinutes: 20 }));
+      const ct1 = accepted({ id: 'CT1', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const ct2 = accepted({ id: 'CT2', emission: '2026-11-10T09:00:00-03:00', acceptedAt: '2026-11-10T08:01:00-03:00' });
+      const trip1 = RCVTripService.confirmAcceptedAverbacao(ct1.id).trip!;
+      const trip2 = RCVTripService.confirmAcceptedAverbacao(ct2.id).trip!;
+      expect(trip1.id).not.toBe(trip2.id);
+
+      const mdfe = accepted({
+        id: 'MDFE-C',
+        type: 'MDFE',
+        emission: '2026-11-10T10:00:00-03:00',
+        acceptedAt: '2026-11-10T10:00:00-03:00',
+        referencedCteKeys: [ct1.chave_documento, ct2.chave_documento]
+      });
+      const result = RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+
+      expect(trip1.status).toBe('SUBSTITUIDA');
+      expect(trip2.status).toBe('SUBSTITUIDA');
+      expect(result.trip?.source).toBe('MDFE');
+      expect(dbStore.rcvTripDocumentLinks.filter(
+        (link) => link.trip_id === result.trip?.id && link.status === 'VIGENTE'
+      )).toHaveLength(2);
+    });
+  });
+
+  it('preserva referência quando MDF-e chega antes e liga o CT-e futuro sem viagem inferida intermediária', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig());
+      const futureKey = 'CTE-FUTURO-001';
+      const mdfe = accepted({
+        id: 'MDFE-FIRST',
         type: 'MDFE',
         emission: '2026-11-10T08:00:00-03:00',
-        acceptedAt: '2026-11-10T08:00:00-03:00'
+        acceptedAt: '2026-11-10T08:00:00-03:00',
+        referencedCteKeys: [futureKey]
+      });
+      const manifest = RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+      expect(manifest.trip?.source).toBe('MDFE');
+      expect(dbStore.rcvMdfeReferences).toHaveLength(1);
+      expect(dbStore.rcvTripDocumentLinks).toHaveLength(0);
+
+      const ct = accepted({
+        id: 'CT-FUTURE',
+        key: futureKey,
+        emission: '2026-11-10T08:20:00-03:00',
+        acceptedAt: '2026-11-10T08:21:00-03:00'
+      });
+      const linked = RCVTripService.confirmAcceptedAverbacao(ct.id);
+
+      expect(linked.reason).toBe('MDFE_REFERENCES_LINKED');
+      expect(linked.trip?.id).toBe(manifest.trip?.id);
+      expect(dbStore.rcvTrips.filter((trip) => trip.source === 'INFERRED')).toHaveLength(0);
+      expect(dbStore.rcvMdfeReferences[0].linked_averbacao_id).toBe(ct.id);
+    });
+  });
+
+  it('permite que dois MDF-es referenciem o mesmo CT-e sem duplicar a averbação individual', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig());
+      const sharedKey = 'CTE-COMPARTILHADO';
+      const m1 = accepted({
+        id: 'M1', type: 'MDFE', emission: '2026-11-10T08:00:00-03:00',
+        acceptedAt: '2026-11-10T08:00:00-03:00', referencedCteKeys: [sharedKey]
+      });
+      const m2 = accepted({
+        id: 'M2', type: 'MDFE', emission: '2026-11-10T08:05:00-03:00',
+        acceptedAt: '2026-11-10T08:05:00-03:00', referencedCteKeys: [sharedKey]
+      });
+      RCVTripService.confirmAcceptedAverbacao(m1.id);
+      RCVTripService.confirmAcceptedAverbacao(m2.id);
+
+      const ct = accepted({
+        id: 'CT-SHARED', key: sharedKey,
+        emission: '2026-11-10T08:10:00-03:00', acceptedAt: '2026-11-10T08:11:00-03:00'
+      });
+      const result = RCVTripService.confirmAcceptedAverbacao(ct.id);
+
+      expect(result.links).toHaveLength(2);
+      expect(new Set(result.links?.map((link) => link.trip_id)).size).toBe(2);
+      expect(dbStore.rcvTripDocumentLinks.filter(
+        (link) => link.averbacao_id === ct.id && link.source === 'MDFE' && link.status === 'VIGENTE'
+      )).toHaveLength(2);
+      expect(dbStore.averbacoes.filter((item) => item.id === ct.id)).toHaveLength(1);
+    });
+  });
+
+  it('reprocessar o mesmo MDF-e é idempotente para referências, vínculos e eventos', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig());
+      const ct = accepted({ id: 'CT-I', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      RCVTripService.confirmAcceptedAverbacao(ct.id);
+      const mdfe = accepted({
+        id: 'M-I', type: 'MDFE', emission: '2026-11-10T09:00:00-03:00',
+        acceptedAt: '2026-11-10T09:00:00-03:00', referencedCteKeys: [ct.chave_documento]
       });
 
-      const decision = RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+      RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+      const counts = {
+        refs: dbStore.rcvMdfeReferences.length,
+        links: dbStore.rcvTripDocumentLinks.length,
+        events: dbStore.rcvTripEvents.length,
+        trips: dbStore.rcvTrips.length
+      };
+      RCVTripService.confirmAcceptedAverbacao(mdfe.id);
 
-      expect(decision).toEqual({ status: 'SKIPPED', reason: 'MDFE_DEFERRED' });
-      expect(dbStore.rcvTrips).toHaveLength(0);
+      expect(dbStore.rcvMdfeReferences).toHaveLength(counts.refs);
+      expect(dbStore.rcvTripDocumentLinks).toHaveLength(counts.links);
+      expect(dbStore.rcvTripEvents).toHaveLength(counts.events);
+      expect(dbStore.rcvTrips).toHaveLength(counts.trips);
     });
   });
 });
