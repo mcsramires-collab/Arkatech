@@ -869,6 +869,87 @@ export interface RCVPolicyConfigVersion {
   created_by?: string;
 }
 
+
+export type RCVTripStatus = 'ABERTA' | 'FECHADA' | 'SUBSTITUIDA';
+export type RCVTripSource = 'INFERRED' | 'MDFE';
+export type RCVTripLinkStatus = 'VIGENTE' | 'SUBSTITUIDO' | 'DESVINCULADO';
+export type RCVRouteClass = 'municipal' | 'intraestadual' | 'interestadual';
+export type RCVReferenceSource = 'EMISSAO' | 'AUTORIZACAO_SEFAZ' | 'EMISSAO_FALLBACK_SEFAZ';
+export type RCVTripEventType =
+  | 'TRIP_CREATED'
+  | 'TRIP_CLOSED'
+  | 'DOCUMENT_LINKED'
+  | 'DOCUMENT_LINKED_AFTER_CLOSE'
+  | 'DOCUMENT_UNLINKED'
+  | 'MDFE_RECONCILIATION';
+
+/**
+ * Viagem RC-V canônica. Nesta primeira etapa o source INFERRED é produzido pelo Método A;
+ * MDF-e e Método B entram em pacotes posteriores. Fechada não significa imutável.
+ */
+export interface RCVTrip {
+  id: string;
+  numero_viagem: string;
+  tenant_id: string;
+  policy_id: string;
+  source: RCVTripSource;
+  status: RCVTripStatus;
+  version: number;
+  origin_uf: string;
+  destination_uf: string;
+  config_version_id: string;
+  config_version: number;
+  first_acceptance_at: string;
+  publication_due_at?: string;
+  initial_published_at?: string;
+  updated_after_close_count: number;
+  last_updated_after_close_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Vínculo histórico entre uma averbação RC-V confirmada e uma viagem. O vínculo nunca é apagado:
+ * reconciliações futuras encerram o vigente e criam outro.
+ */
+export interface RCVTripDocumentLink {
+  id: string;
+  trip_id: string;
+  tenant_id: string;
+  policy_id: string;
+  averbacao_id: string;
+  document_type: TipoDocumento;
+  document_key: string;
+  status: RCVTripLinkStatus;
+  source: RCVTripSource;
+  accepted_at: string;
+  principal_timestamp: string;
+  reference_source: RCVReferenceSource;
+  route_class: RCVRouteClass;
+  origin_uf: string;
+  destination_uf: string;
+  origin_municipality?: string;
+  destination_municipality?: string;
+  config_version_id: string;
+  linked_at: string;
+  unlinked_at?: string;
+  unlink_reason?: string;
+}
+
+/** Evento append-only usado para auditoria e reconstrução das versões da viagem. */
+export interface RCVTripEvent {
+  id: string;
+  trip_id: string;
+  tenant_id: string;
+  policy_id: string;
+  event_type: RCVTripEventType;
+  trip_version: number;
+  occurred_at: string;
+  averbacao_id?: string;
+  config_version_id: string;
+  details: Record<string, any>;
+}
+
 /**
  * Tipo de condição de um sublimite — item D-10 do relatório técnico do wizard de cadastro
  * (31/08, compartilhado pelo usuário): antes só existia por mercadoria (tag); agora também pode
