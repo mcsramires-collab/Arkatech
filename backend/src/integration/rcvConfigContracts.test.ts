@@ -59,10 +59,10 @@ describe('RC-V configuration HTTP contracts', () => {
         broker_id: 'broker-rcv-http',
         status: 'ATIVA',
         permitir_inativo_vencido: false,
-        aceita_averbacao_como_destimatario: false,
+        aceita_averbacao_como_destinatario: false,
         vigencia_inicio: '2026-01-01',
         vigencia_fim: '2027-01-01'
-      } as Policy;
+      };
       dbStore.policies = [policy];
       dbStore.policyBusinessSettings = [];
       dbStore.rcvPolicyConfigVersions = [];
