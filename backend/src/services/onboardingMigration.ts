@@ -5,7 +5,7 @@ import { PDFParse } from 'pdf-parse';
 import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
 import { normalizeCnpj } from '../utils/cnpj';
-import type { Policy, RamoApolice, Tenant } from '../types';
+import type { Policy, PolicyPartnerHistory, RamoApolice, Tenant } from '../types';
 
 export type OnboardingDocumentType = 'APOLICE' | 'PROPOSTA' | 'DESCONHECIDO';
 export type OnboardingExtractionLevel = 'COMPLETA' | 'PARCIAL' | 'INSUFICIENTE';
@@ -82,6 +82,28 @@ export interface MigrationRequest {
   reviewed_by?: string;
   completed_at?: string;
   effective_at?: string;
+}
+
+
+export interface MigrationTargetPolicyInput {
+  ramo: RamoApolice;
+  numero_apolice: string;
+  broker_id: string;
+  co_broker_id?: string;
+  assessoria_id?: string;
+  vigencia_inicio?: string;
+  vigencia_fim?: string;
+  lmi?: number;
+  permitir_inativo_vencido?: boolean;
+  aceita_averbacao_como_destinatario?: boolean;
+  codigo_interno_seguradora?: string;
+}
+
+export interface MigrationTargetPoliciesResult {
+  request: MigrationRequest;
+  policies: Policy[];
+  created_policy_ids: string[];
+  reused_policy_ids: string[];
 }
 
 interface OriginMigrationNotice {
@@ -532,6 +554,179 @@ export class OnboardingMigrationService {
     }
     this.persist();
     return request;
+  }
+
+  createTargetPolicies(
+    requestId: string,
+    requesterInsurerId: string,
+    inputs: MigrationTargetPolicyInput[]
+  ): MigrationTargetPoliciesResult {
+    const request = this.data.requests.find(
+      (item) => item.id === requestId && item.requester_insurer_id === requesterInsurerId
+    );
+    if (!request) {
+      throw new OnboardingMigrationError(
+        'MIGRATION_REQUEST_NOT_FOUND',
+        404,
+        'Solicitação de migração não encontrada.'
+      );
+    }
+    if (request.status !== 'PROGRAMADA') {
+      throw new OnboardingMigrationError(
+        'MIGRATION_NOT_PROGRAMMED',
+        409,
+        'Somente uma migração programada pode criar apólices de destino.'
+      );
+    }
+
+    const selectedRamos = request.selected_ramos.map((code) => CODE_TO_RAMO[code]);
+    if (inputs.length !== selectedRamos.length) {
+      throw new OnboardingMigrationError(
+        'TARGET_POLICY_REQUIRED_FOR_EACH_BRANCH',
+        409,
+        'Informe exatamente uma apólice de destino para cada ramo selecionado na migração.'
+      );
+    }
+
+    for (const ramo of selectedRamos) {
+      const matches = inputs.filter((item) => item.ramo === ramo);
+      if (matches.length !== 1) {
+        throw new OnboardingMigrationError(
+          'TARGET_POLICY_REQUIRED_FOR_EACH_BRANCH',
+          409,
+          `Informe exatamente uma apólice de destino para o ramo ${ramo}.`
+        );
+      }
+    }
+
+    const invalidRamo = inputs.find((item) => !selectedRamos.includes(item.ramo));
+    if (invalidRamo) {
+      throw new OnboardingMigrationError(
+        'TARGET_POLICY_SCOPE_INVALID',
+        403,
+        `O ramo ${invalidRamo.ramo} não pertence a esta solicitação de migração.`
+      );
+    }
+
+    for (const item of inputs) {
+      if (!item.numero_apolice?.trim() || !item.broker_id?.trim()) {
+        throw new OnboardingMigrationError(
+          'TARGET_POLICY_FIELDS_REQUIRED',
+          400,
+          'numero_apolice e broker_id são obrigatórios em todas as apólices de destino.'
+        );
+      }
+      if (!dbStore.brokers.some((broker) => broker.id === item.broker_id)) {
+        throw new OnboardingMigrationError(
+          'TARGET_POLICY_BROKER_NOT_FOUND',
+          404,
+          'Corretora líder da apólice de destino não encontrada.'
+        );
+      }
+      if (item.lmi !== undefined && (!Number.isFinite(item.lmi) || item.lmi < 0)) {
+        throw new OnboardingMigrationError(
+          'TARGET_POLICY_LMI_INVALID',
+          400,
+          'LMI da apólice de destino deve ser um número maior ou igual a zero.'
+        );
+      }
+      if (
+        request.scheduled_start &&
+        item.vigencia_inicio &&
+        item.vigencia_inicio.slice(0, 10) < request.scheduled_start.slice(0, 10)
+      ) {
+        throw new OnboardingMigrationError(
+          'TARGET_POLICY_START_BEFORE_MIGRATION',
+          409,
+          'A vigência da apólice de destino não pode começar antes da data programada da migração.'
+        );
+      }
+    }
+
+    const created: Policy[] = [];
+    const reused: Policy[] = [];
+    const selected: Policy[] = [];
+
+    for (const input of inputs) {
+      const existing = dbStore.policies
+        .filter(
+          (policy) =>
+            policy.tenant_id === request.tenant_id &&
+            policy.insurer_id === requesterInsurerId &&
+            policy.ramo === input.ramo &&
+            policy.status === 'ATIVA'
+        )
+        .sort((a, b) => a.id.localeCompare(b.id))[0];
+
+      if (existing) {
+        reused.push(existing);
+        selected.push(existing);
+        continue;
+      }
+
+      const now = new Date().toISOString();
+      const policy: Policy = {
+        id: `pol_${input.ramo.toLowerCase()}_${uuidv4()}`,
+        numero_apolice: input.numero_apolice.trim(),
+        ramo: input.ramo,
+        tenant_id: request.tenant_id,
+        insurer_id: requesterInsurerId,
+        broker_id: input.broker_id,
+        co_broker_id: input.co_broker_id,
+        assessoria_id: input.assessoria_id,
+        status: 'ATIVA',
+        permitir_inativo_vencido: Boolean(input.permitir_inativo_vencido),
+        vigencia_inicio:
+          input.vigencia_inicio ||
+          (request.scheduled_start
+            ? `${request.scheduled_start.slice(0, 10)}T00:00:00.000-03:00`
+            : now),
+        vigencia_fim:
+          input.vigencia_fim ||
+          new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+        lmi: input.lmi,
+        aceita_averbacao_como_destinatario: Boolean(input.aceita_averbacao_como_destinatario),
+        codigo_interno_seguradora: input.codigo_interno_seguradora
+      };
+      dbStore.policies.push(policy);
+
+      const partnerRoles: Array<{
+        papel: PolicyPartnerHistory['papel'];
+        broker_id?: string;
+      }> = [
+        { papel: 'lider', broker_id: policy.broker_id },
+        { papel: 'cocorretora', broker_id: policy.co_broker_id },
+        { papel: 'assessoria', broker_id: policy.assessoria_id }
+      ];
+      for (const partner of partnerRoles) {
+        if (!partner.broker_id) continue;
+        dbStore.policyPartnerHistory.push({
+          id: uuidv4(),
+          policy_id: policy.id,
+          papel: partner.papel,
+          broker_id: partner.broker_id,
+          vigencia_inicio: policy.vigencia_inicio,
+          created_at: now
+        });
+      }
+
+      created.push(policy);
+      selected.push(policy);
+    }
+
+    dbStore.persist();
+    const completed = this.completeOnboarding(
+      request.id,
+      requesterInsurerId,
+      selected.map((policy) => policy.id)
+    );
+
+    return {
+      request: completed,
+      policies: selected,
+      created_policy_ids: created.map((policy) => policy.id),
+      reused_policy_ids: reused.map((policy) => policy.id)
+    };
   }
 
   completeOnboarding(requestId: string, requesterInsurerId: string, targetPolicyIds: string[]): MigrationRequest {

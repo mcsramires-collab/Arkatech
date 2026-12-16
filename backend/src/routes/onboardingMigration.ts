@@ -199,6 +199,48 @@ router.post('/migration-requests/:id/review', (req: BackofficeAuthenticatedReque
   }
 });
 
+/**
+ * Cria/reutiliza as apólices de DESTINO da migração sem tocar nas apólices de origem.
+ * O tenant é resolvido pela solicitação e nunca é aceito livremente do navegador.
+ */
+router.post('/migration-requests/:id/target-policies', (req: BackofficeAuthenticatedRequest, res) => {
+  try {
+    const insurerId = insurerContext(req);
+    const rawPolicies = Array.isArray(req.body?.policies) ? req.body.policies : [];
+    const result = onboardingMigrationService.createTargetPolicies(
+      req.params.id,
+      insurerId,
+      rawPolicies.map((item: any) => ({
+        ramo: String(item?.ramo ?? '').toUpperCase() as 'RCTRC' | 'RCDC' | 'RCV',
+        numero_apolice: String(item?.numero_apolice ?? '').trim(),
+        broker_id: String(item?.broker_id ?? '').trim(),
+        ...(item?.co_broker_id ? { co_broker_id: String(item.co_broker_id) } : {}),
+        ...(item?.assessoria_id ? { assessoria_id: String(item.assessoria_id) } : {}),
+        ...(item?.vigencia_inicio ? { vigencia_inicio: String(item.vigencia_inicio) } : {}),
+        ...(item?.vigencia_fim ? { vigencia_fim: String(item.vigencia_fim) } : {}),
+        ...(item?.lmi !== undefined && item?.lmi !== null && item?.lmi !== ''
+          ? { lmi: Number(item.lmi) }
+          : {}),
+        permitir_inativo_vencido: Boolean(item?.permitir_inativo_vencido),
+        aceita_averbacao_como_destinatario: Boolean(item?.aceita_averbacao_como_destinatario),
+        ...(item?.codigo_interno_seguradora
+          ? { codigo_interno_seguradora: String(item.codigo_interno_seguradora) }
+          : {})
+      }))
+    );
+
+    return res.status(result.created_policy_ids.length > 0 ? 201 : 200).json({
+      status: 'sucesso',
+      migration_request: publicRequest(result.request),
+      policies: result.policies,
+      created_policy_ids: result.created_policy_ids,
+      reused_policy_ids: result.reused_policy_ids
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+});
+
 router.post('/migration-requests/:id/complete-onboarding', (req: BackofficeAuthenticatedRequest, res) => {
   try {
     const insurerId = insurerContext(req);

@@ -20,7 +20,9 @@ describe('OnboardingMigrationService', () => {
     insurers: [] as typeof dbStore.insurers,
     tenants: [] as typeof dbStore.tenants,
     policies: [] as typeof dbStore.policies,
-    additional: [] as typeof dbStore.tenantCnpjsAdicionais
+    additional: [] as typeof dbStore.tenantCnpjsAdicionais,
+    brokers: [] as typeof dbStore.brokers,
+    partnerHistory: [] as typeof dbStore.policyPartnerHistory
   };
 
   beforeEach(() => {
@@ -32,6 +34,8 @@ describe('OnboardingMigrationService', () => {
     backup.tenants = dbStore.tenants;
     backup.policies = dbStore.policies;
     backup.additional = dbStore.tenantCnpjsAdicionais;
+    backup.brokers = dbStore.brokers;
+    backup.partnerHistory = dbStore.policyPartnerHistory;
 
     dbStore.insurers = [
       { id: 'insurer-origin', cnpj: '11111111000191', nome: 'Origem', created_at: new Date().toISOString() },
@@ -52,6 +56,23 @@ describe('OnboardingMigrationService', () => {
       }
     ];
     dbStore.tenantCnpjsAdicionais = [];
+    dbStore.brokers = [
+      {
+        id: 'broker-1',
+        cnpj: '33333333000193',
+        nome: 'Corretora Origem',
+        partner_type: 'CORRETORA',
+        created_at: new Date().toISOString()
+      },
+      {
+        id: 'broker-2',
+        cnpj: '44444444000194',
+        nome: 'Corretora Destino',
+        partner_type: 'CORRETORA',
+        created_at: new Date().toISOString()
+      }
+    ];
+    dbStore.policyPartnerHistory = [];
     dbStore.policies = [
       {
         id: 'source-54',
@@ -114,6 +135,8 @@ describe('OnboardingMigrationService', () => {
     dbStore.tenants = backup.tenants;
     dbStore.policies = backup.policies;
     dbStore.tenantCnpjsAdicionais = backup.additional;
+    dbStore.brokers = backup.brokers;
+    dbStore.policyPartnerHistory = backup.partnerHistory;
     fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -218,6 +241,133 @@ describe('OnboardingMigrationService', () => {
     });
     expect(request.analysis_result).toBe('REVISAO_MANUAL');
     expect(request.status).toBe('DOCUMENTACAO_EM_ANALISE');
+  });
+
+  test('cria destinos separados sem mover a origem e conclui onboarding', async () => {
+    dbStore.policies = dbStore.policies.filter((policy) => !policy.id.startsWith('target-'));
+
+    const analyzed = await service.analyzeDocument(
+      'insurer-target',
+      textFile(
+        'apolice-54-55.txt',
+        'APÓLICE Nº 54550012345\nSegurado: Transportadora Horizonte Ltda\nCNPJ do Segurado: 12.345.678/0001-90\nRamos: 54 - RCTR-C e 55 - RCDC\nLMI: R$ 1.500.000,00\nVigência: 01/10/2026 a 30/09/2027'
+      )
+    );
+    const request = service.createMigrationRequest({
+      requesterInsurerId: 'insurer-target',
+      cnpj: '12345678000190',
+      selectedRamos: ['54', '55'],
+      documentIds: [analyzed.id],
+      termAccepted: true,
+      scheduledStart: '2026-10-01'
+    });
+
+    const result = service.createTargetPolicies(request.id, 'insurer-target', [
+      {
+        ramo: 'RCTRC',
+        numero_apolice: 'NOVO-54',
+        broker_id: 'broker-2',
+        vigencia_inicio: '2026-10-01T00:00:00-03:00',
+        vigencia_fim: '2027-09-30T23:59:59-03:00',
+        lmi: 1500000
+      },
+      {
+        ramo: 'RCDC',
+        numero_apolice: 'NOVO-55',
+        broker_id: 'broker-2',
+        vigencia_inicio: '2026-10-01T00:00:00-03:00',
+        vigencia_fim: '2027-09-30T23:59:59-03:00',
+        lmi: 1500000
+      }
+    ]);
+
+    expect(result.created_policy_ids).toHaveLength(2);
+    expect(result.request.onboarding_completed).toBe(true);
+    expect(result.request.target_policy_ids).toHaveLength(2);
+    expect(dbStore.policies.find((item) => item.id === 'source-54')?.insurer_id).toBe('insurer-origin');
+    expect(dbStore.policies.find((item) => item.id === 'source-55')?.insurer_id).toBe('insurer-origin');
+    expect(dbStore.policies.find((item) => item.id === 'source-54')?.status).toBe('ATIVA');
+    expect(dbStore.policies.find((item) => item.id === 'source-55')?.status).toBe('ATIVA');
+    expect(
+      dbStore.policies.filter(
+        (item) => item.insurer_id === 'insurer-target' && ['RCTRC', 'RCDC'].includes(item.ramo)
+      )
+    ).toHaveLength(2);
+    expect(dbStore.policyPartnerHistory.filter(
+      (item) => result.created_policy_ids.includes(item.policy_id) && item.papel === 'lider'
+    )).toHaveLength(2);
+  });
+
+  test('é idempotente e reutiliza destinos já criados', async () => {
+    const analyzed = await service.analyzeDocument(
+      'insurer-target',
+      textFile(
+        'apolice-54.txt',
+        'APÓLICE Nº 5400012345\nSegurado: Transportadora Horizonte Ltda\nCNPJ do Segurado: 12.345.678/0001-90\nRamo: 54 - RCTR-C\nVigência: 01/10/2026 a 30/09/2027'
+      )
+    );
+    const request = service.createMigrationRequest({
+      requesterInsurerId: 'insurer-target',
+      cnpj: '12345678000190',
+      selectedRamos: ['54'],
+      documentIds: [analyzed.id],
+      termAccepted: true,
+      scheduledStart: '2026-10-01'
+    });
+
+    const before = dbStore.policies.length;
+    const result = service.createTargetPolicies(request.id, 'insurer-target', [
+      {
+        ramo: 'RCTRC',
+        numero_apolice: 'IGNORADA-POR-JA-EXISTIR',
+        broker_id: 'broker-2',
+        vigencia_inicio: '2026-10-01T00:00:00-03:00'
+      }
+    ]);
+
+    expect(result.created_policy_ids).toHaveLength(0);
+    expect(result.reused_policy_ids).toEqual(['target-54']);
+    expect(result.request.target_policy_ids).toEqual(['target-54']);
+    expect(dbStore.policies).toHaveLength(before);
+  });
+
+  test('bloqueia destino com vigência anterior à data programada', async () => {
+    dbStore.policies = dbStore.policies.filter((policy) => policy.id !== 'target-54');
+
+    const analyzed = await service.analyzeDocument(
+      'insurer-target',
+      textFile(
+        'apolice-54.txt',
+        'APÓLICE Nº 5400012345\nSegurado: Transportadora Horizonte Ltda\nCNPJ do Segurado: 12.345.678/0001-90\nRamo: 54 - RCTR-C\nVigência: 01/10/2026 a 30/09/2027'
+      )
+    );
+    const request = service.createMigrationRequest({
+      requesterInsurerId: 'insurer-target',
+      cnpj: '12345678000190',
+      selectedRamos: ['54'],
+      documentIds: [analyzed.id],
+      termAccepted: true,
+      scheduledStart: '2026-10-01'
+    });
+
+    expect(() => service.createTargetPolicies(request.id, 'insurer-target', [
+      {
+        ramo: 'RCTRC',
+        numero_apolice: 'NOVO-54',
+        broker_id: 'broker-2',
+        vigencia_inicio: '2026-09-30T00:00:00-03:00'
+      }
+    ])).toThrow(
+      expect.objectContaining<Partial<OnboardingMigrationError>>({
+        code: 'TARGET_POLICY_START_BEFORE_MIGRATION'
+      })
+    );
+
+    expect(
+      dbStore.policies.some(
+        (item) => item.insurer_id === 'insurer-target' && item.ramo === 'RCTRC'
+      )
+    ).toBe(false);
   });
 
   test('efetiva todos os ramos somente depois do onboarding completo e da data programada', async () => {
