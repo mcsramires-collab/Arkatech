@@ -262,6 +262,58 @@ describe('RCVTripService — método A', () => {
     });
   });
 
+  it('mantém o snapshot da criação da viagem quando a configuração é apertada depois (RF-RCV-044)', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      const v1 = resetState(businessConfig({ windowMinutes: 40, publicationMinutes: 60 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      expect(first.trip?.config_version_id).toBe(v1.id);
+
+      const captured = RCVConfigService.captureFromBusinessSettings(
+        'policy-rcv',
+        businessConfig({ windowMinutes: 20, publicationMinutes: 60 }),
+        'config-change'
+      );
+      expect(captured?.version.version).toBe(2);
+
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:30:00-03:00', acceptedAt: '2026-11-10T08:05:00-03:00' });
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+
+      expect(second.status).toBe('LINKED');
+      expect(second.trip?.id).toBe(first.trip?.id);
+      expect(second.link?.config_version_id).toBe(v1.id);
+
+      const cDoc = accepted({ id: 'C', emission: '2026-11-10T10:00:00-03:00', acceptedAt: '2026-11-10T08:06:00-03:00' });
+      const third = RCVTripService.confirmAcceptedAverbacao(cDoc.id);
+      expect(third.status).toBe('CREATED');
+      expect(third.trip?.config_version).toBe(2);
+      expect(third.trip?.config_version_id).toBe(captured?.version.id);
+    });
+  });
+
+  it('não amplia viagem antiga quando a configuração nova fica mais permissiva (RF-RCV-044)', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      const v1 = resetState(businessConfig({ windowMinutes: 20, publicationMinutes: 60 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      expect(first.trip?.config_version_id).toBe(v1.id);
+
+      const captured = RCVConfigService.captureFromBusinessSettings(
+        'policy-rcv',
+        businessConfig({ windowMinutes: 40, publicationMinutes: 60 }),
+        'config-change'
+      );
+
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:30:00-03:00', acceptedAt: '2026-11-10T08:05:00-03:00' });
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+
+      expect(second.status).toBe('CREATED');
+      expect(second.trip?.id).not.toBe(first.trip?.id);
+      expect(second.trip?.config_version_id).toBe(captured?.version.id);
+      expect(dbStore.rcvTrips).toHaveLength(2);
+    });
+  });
+
   it('desempata pela menor distância ao documento vigente mais próximo', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig({ windowMinutes: 60, publicationMinutes: 180 }));
