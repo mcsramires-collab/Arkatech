@@ -817,6 +817,58 @@ export interface PolicyBusinessSettings {
   updated_at: string;
 }
 
+export type RCVTempoUnidade = 'Minutos' | 'Horas';
+export type RCVPrazoRegra = 'antes' | 'dia' | 'apos' | 'nunca';
+export type RCVModoComposicao = 'automatico' | 'embarque';
+export type RCVReferenciaHorario = 'emissao' | 'sefaz';
+export type RCVTipoDocumentoAceito = 'MDF-e' | 'CT-e' | 'NF-e' | 'Documentos não fiscais';
+export type RCVTipoTransporte = 'ETC' | 'CTC' | 'TAC' | 'Transporte Próprio';
+
+export interface RCVPrazoNormalizado {
+  regra: RCVPrazoRegra;
+  dias?: number;
+}
+
+export interface RCVJanelaNormalizada {
+  padrao?: number;
+  municipal?: number;
+  intraestadual?: number;
+  interestadual?: number;
+}
+
+/**
+ * Snapshot canônico da configuração RC-V. Os intervalos são normalizados para segundos para que
+ * o futuro motor de viagens não dependa de unidade/texto do frontend. O source_config preserva
+ * exatamente o payload funcional que originou a versão para auditoria.
+ */
+export interface RCVPolicyConfigVersion {
+  id: string;
+  policy_id: string;
+  version: number;
+  schema_version: 2;
+  documentos_aceitos: RCVTipoDocumentoAceito[];
+  transportes_aceitos: RCVTipoTransporte[];
+  exigir_tag_transporte: boolean;
+  replicacao_automatica: boolean;
+  exigir_tag_rcv: boolean;
+  modo: RCVModoComposicao;
+  referencia: RCVReferenciaHorario;
+  adicional: boolean;
+  por_trajeto: boolean;
+  exigir_placa: boolean;
+  exigir_motorista: boolean;
+  janela_principal_segundos: RCVJanelaNormalizada;
+  janela_averbacao_segundos: RCVJanelaNormalizada;
+  janela_embarque_segundos: RCVJanelaNormalizada;
+  publicacao_segundos?: number;
+  prazo_mdfe: RCVPrazoNormalizado;
+  prazo_outros: RCVPrazoNormalizado;
+  config_hash: string;
+  source_config: Record<string, any>;
+  created_at: string;
+  created_by?: string;
+}
+
 /**
  * Tipo de condição de um sublimite — item D-10 do relatório técnico do wizard de cadastro
  * (31/08, compartilhado pelo usuário): antes só existia por mercadoria (tag); agora também pode
