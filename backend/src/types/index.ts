@@ -870,7 +870,7 @@ export interface RCVPolicyConfigVersion {
 }
 
 
-export type RCVTripStatus = 'ABERTA' | 'FECHADA' | 'SUBSTITUIDA';
+export type RCVTripStatus = 'ABERTA' | 'FECHADA' | 'SUBSTITUIDA' | 'CANCELADA';
 export type RCVTripReferenceSource = 'INFERRED_MIN_PRINCIPAL' | 'MDFE_BOARDING';
 export type RCVTripSource = 'INFERRED' | 'MDFE';
 export type RCVTripLinkStatus = 'VIGENTE' | 'SUBSTITUIDO' | 'DESVINCULADO';
@@ -883,6 +883,7 @@ export type RCVTripEventType =
   | 'DOCUMENT_LINKED_AFTER_CLOSE'
   | 'DOCUMENT_UNLINKED'
   | 'TRIP_SUBSTITUTED'
+  | 'TRIP_CANCELLED'
   | 'MDFE_RECONCILIATION';
 
 /**
