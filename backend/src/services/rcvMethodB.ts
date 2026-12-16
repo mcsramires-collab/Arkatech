@@ -5,6 +5,7 @@ import type {
   RCVPolicyConfigVersion
 } from '../types';
 import { isCnpjDvValid, normalizeCnpj } from '../utils/cnpj';
+import { normalizeCanonicalTransport } from './rcvTransportService';
 
 const ZONE = 'America/Sao_Paulo';
 
@@ -119,8 +120,9 @@ function identityContext(
 > {
   const plates = normalizePlateValues(input?.plates);
   const drivers = normalizeDriverValues(input?.drivers);
+  const transportType = normalizeCanonicalTransport((input as any)?.transport_type);
   return {
-    ...(input?.transport_type ? { transport_type: input.transport_type } : {}),
+    ...(transportType ? { transport_type: transportType } : {}),
     ...(plates.valid.length ? { plates: plates.valid } : {}),
     ...(plates.invalid.length ? { plates_invalid: plates.invalid } : {}),
     ...(drivers.valid.length ? { drivers: drivers.valid } : {}),
