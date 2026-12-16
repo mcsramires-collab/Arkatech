@@ -93,7 +93,7 @@ describe('InsurerDispatchService', () => {
 
     await dbStore.runTestLabEphemeral(async () => {
       const { tenant, policy, averbacao } = fixture();
-      (averbacao as any).status = 'PENDENTE_ENVIO';
+      averbacao.status = 'PENDENTE_ENVIO';
       dbStore.tenants = [tenant];
       dbStore.policies = [policy];
       dbStore.averbacoes = [averbacao];
@@ -131,7 +131,7 @@ describe('InsurerDispatchService', () => {
       expect(result.confirmed).toBe(1);
       expect(averbacao.status).toBe('SUCESSO');
       expect(averbacao.numero_averbacao).toBe('SEG-998877');
-      expect((averbacao as any).protocolo_seguradora).toBe('PROTO-EXT-123');
+      expect(averbacao.protocolo_seguradora).toBe('PROTO-EXT-123');
 
       const headers = requestInit?.headers as Record<string, string>;
       expect(headers.authorization).toBe('Bearer secret-only-in-env');
@@ -154,7 +154,7 @@ describe('InsurerDispatchService', () => {
     await dbStore.runTestLabEphemeral(async () => {
       const { tenant, policy, averbacao } = fixture();
       policy.ramo = 'RCV';
-      (averbacao as any).status = 'PENDENTE_ENVIO';
+      averbacao.status = 'PENDENTE_ENVIO';
       averbacao.timestamp = '2026-11-10T08:00:00-03:00';
       averbacao.created_at = averbacao.timestamp;
 
@@ -252,7 +252,7 @@ describe('InsurerDispatchService', () => {
 
     await dbStore.runTestLabEphemeral(async () => {
       const { tenant, policy, averbacao } = fixture();
-      (averbacao as any).status = 'PENDENTE_ENVIO';
+      averbacao.status = 'PENDENTE_ENVIO';
       dbStore.tenants = [tenant];
       dbStore.policies = [policy];
       dbStore.averbacoes = [averbacao];
@@ -277,7 +277,7 @@ describe('InsurerDispatchService', () => {
       InsurerDispatchService.enqueue({ tenant, policy, averbacao });
       const result = await InsurerDispatchService.processDue(10);
       expect(result.retried).toBe(1);
-      expect((averbacao as any).status).toBe('PENDENTE_ENVIO');
+      expect(averbacao.status).toBe('PENDENTE_ENVIO');
       expect(InsurerDispatchService.list('RETRY')).toHaveLength(1);
       expect(InsurerDispatchService.list('RETRY')[0]?.next_attempt_at).toBeTruthy();
     });
@@ -287,7 +287,7 @@ describe('InsurerDispatchService', () => {
     process.env.INSURER_ADAPTER_TOKEN = 'secret';
     await dbStore.runTestLabEphemeral(async () => {
       const {tenant,policy,averbacao} = fixture();
-      (averbacao as any).status = 'PENDENTE_ENVIO';
+      averbacao.status = 'PENDENTE_ENVIO';
       dbStore.tenants = [tenant]; dbStore.policies = [policy]; dbStore.averbacoes = [averbacao];
       dbStore.rawXmlStore = [{id:averbacao.raw_xml_id,tenant_id:tenant.id,content_xml:'<CTe/>',hash_sha256:'hash',encrypted_aes256:false,created_at:new Date().toISOString()}];
       dbStore.fiscalDocuments = [];
@@ -296,7 +296,7 @@ describe('InsurerDispatchService', () => {
       const result = await InsurerDispatchService.processDue();
       expect(result.confirmed).toBe(0);
       expect(result.retried).toBe(1);
-      expect((averbacao as any).status).toBe('PENDENTE_ENVIO');
+      expect(averbacao.status).toBe('PENDENTE_ENVIO');
     });
   });
 
