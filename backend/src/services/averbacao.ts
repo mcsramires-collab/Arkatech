@@ -535,7 +535,8 @@ export class AverbacaoService {
 
       if (rcvConfig) {
         const transport = RCVTransportService.validate(dto.rcv_context, rcvConfig);
-        normalizedRcvContext = transport.context;
+        normalizedRcvContext =
+          Object.keys(transport.context).length > 0 ? transport.context : undefined;
         if (!transport.ok) {
           const fmt = ResponseEngine.formatResponse(transport.code, {});
           regrasAplicadas.push(
@@ -557,7 +558,9 @@ export class AverbacaoService {
         }
         if (transport.context.transport_type) {
           regrasAplicadas.push(
-            `RC-V: tipo de transporte canônico validado como ${transport.context.transport_type}.`
+            rcvConfig.exigir_tag_transporte
+              ? `RC-V: tipo de transporte ${transport.context.transport_type} validado entre os tipos habilitados.`
+              : `RC-V: tipo de transporte ${transport.context.transport_type} registrado sem aplicar restrição por tipo.`
           );
         }
 
@@ -565,7 +568,7 @@ export class AverbacaoService {
           const attemptedAt = new Date(now()).toISOString();
           const methodB = RCVMethodBService.validate(dto.rcv_context, rcvConfig, attemptedAt);
           normalizedRcvContext = {
-            ...normalizedRcvContext,
+            ...(normalizedRcvContext ?? {}),
             ...methodB.context
           };
           if (!methodB.ok) {
