@@ -243,6 +243,9 @@ describe('RC-V RF-RCV-039 — idempotência de aceite por chave + apólice 59', 
       const source = send('policy-rctrc-idem', 'RCTRC', document(key));
       expect(source.status).toBe('sucesso');
 
+      // Neste caso queremos uma única apólice 59 elegível para exercitar o fluxo de réplica.
+      dbStore.policies = dbStore.policies.filter((item) => item.id !== 'policy-rcv-idem-b');
+
       const { RCVReplicationService } = await import('./rcvReplicationService');
       const replication = RCVReplicationService.replicateFromAccepted(source.averbacao_id!);
       expect(replication.status).toBe('CREATED');
