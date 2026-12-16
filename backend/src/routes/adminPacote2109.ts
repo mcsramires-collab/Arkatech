@@ -21,6 +21,21 @@ import { parseSuspensionDate } from '../utils/suspensionDate';
  */
 const router = Router();
 
+function gerarCodigoLiberacaoSeguro(policyId: string): string {
+  // 80 bits de aleatoriedade por tentativa. O prefixo ajuda suporte/auditoria sem carregar
+  // nenhum significado de negócio no segredo. A unicidade é garantida também contra o store.
+  for (let tentativa = 0; tentativa < 10; tentativa += 1) {
+    const codigo = `LIB-${crypto.randomBytes(10).toString('hex').toUpperCase()}`;
+    const existe = dbStore.liberationCodes.some(
+      (item) =>
+        item.policy_id === policyId &&
+        item.codigo.trim().toUpperCase() === codigo
+    );
+    if (!existe) return codigo;
+  }
+  throw new Error('Não foi possível gerar um código de liberação único.');
+}
+
 /**
  * Fase 0 do pacote de 21/09 (compartilhado pelo usuário) — status do cadastro (Ativo/Ativo
  * parcial/Sem apólices vigentes/Inativo), calculado uma única vez aqui em vez de recalculado de
@@ -318,28 +333,82 @@ router.get('/policy-liberation-codes', requirePermission('apolices', 'ver'), (re
 });
 
 router.post('/policy-liberation-codes', requirePermission('apolices', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
-  const { policy_id, codigo, validade, usos_maximos, valor_carga_liberado, valor_cobertura_adicional_liberado } = req.body;
-  if (!policyPertenceAoAtor(req, res, policy_id)) return;
-  if (!codigo || !validade) {
-    return res.status(400).json({ status: 'erro', mensagem: 'codigo e validade são obrigatórios.' });
-  }
-  const codigoNormalizado = String(codigo).trim().toUpperCase();
-  const jaExiste = dbStore.liberationCodes.some(
-    (c) => c.policy_id === policy_id && c.codigo.trim().toUpperCase() === codigoNormalizado
-  );
-  if (jaExiste) {
-    return res.status(409).json({ status: 'erro', mensagem: 'Já existe um código de liberação com esse valor para esta apólice.' });
-  }
-  const novo: LiberationCode = {
-    id: uuidv4(),
+  const {
     policy_id,
     codigo,
     validade,
-    usos_maximos: usos_maximos !== undefined ? Number(usos_maximos) : undefined,
+    usos_maximos,
+    valor_carga_liberado,
+    valor_cobertura_adicional_liberado
+  } = req.body;
+  if (!policyPertenceAoAtor(req, res, policy_id)) return;
+  if (!validade) {
+    return res.status(400).json({ status: 'erro', mensagem: 'validade é obrigatória.' });
+  }
+
+  const usosMaximos =
+    usos_maximos === undefined || usos_maximos === null || usos_maximos === ''
+      ? undefined
+      : Number(usos_maximos);
+  if (
+    usosMaximos !== undefined &&
+    (!Number.isInteger(usosMaximos) || usosMaximos < 1)
+  ) {
+    return res.status(400).json({
+      status: 'erro',
+      mensagem: 'usos_maximos deve ser um inteiro maior ou igual a 1.'
+    });
+  }
+
+  const valorCarga =
+    valor_carga_liberado === undefined || valor_carga_liberado === null
+      ? undefined
+      : Number(valor_carga_liberado);
+  if (valorCarga !== undefined && (!Number.isFinite(valorCarga) || valorCarga < 0)) {
+    return res.status(400).json({
+      status: 'erro',
+      mensagem: 'valor_carga_liberado deve ser um número maior ou igual a zero.'
+    });
+  }
+
+  const valorCobertura =
+    valor_cobertura_adicional_liberado === undefined ||
+    valor_cobertura_adicional_liberado === null
+      ? undefined
+      : Number(valor_cobertura_adicional_liberado);
+  if (valorCobertura !== undefined && (!Number.isFinite(valorCobertura) || valorCobertura < 0)) {
+    return res.status(400).json({
+      status: 'erro',
+      mensagem: 'valor_cobertura_adicional_liberado deve ser um número maior ou igual a zero.'
+    });
+  }
+
+  const codigoNormalizado =
+    typeof codigo === 'string' && codigo.trim()
+      ? codigo.trim().toUpperCase()
+      : gerarCodigoLiberacaoSeguro(String(policy_id));
+
+  const jaExiste = dbStore.liberationCodes.some(
+    (item) =>
+      item.policy_id === policy_id &&
+      item.codigo.trim().toUpperCase() === codigoNormalizado
+  );
+  if (jaExiste) {
+    return res.status(409).json({
+      status: 'erro',
+      mensagem: 'Já existe um código de liberação com esse valor para esta apólice.'
+    });
+  }
+
+  const novo: LiberationCode = {
+    id: uuidv4(),
+    policy_id,
+    codigo: codigoNormalizado,
+    validade: String(validade),
+    usos_maximos: usosMaximos,
     usos_realizados: 0,
-    valor_carga_liberado: valor_carga_liberado !== undefined ? Number(valor_carga_liberado) : undefined,
-    valor_cobertura_adicional_liberado:
-      valor_cobertura_adicional_liberado !== undefined ? Number(valor_cobertura_adicional_liberado) : undefined,
+    valor_carga_liberado: valorCarga,
+    valor_cobertura_adicional_liberado: valorCobertura,
     ativo: true,
     created_at: new Date().toISOString()
   };
