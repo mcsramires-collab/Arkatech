@@ -102,6 +102,27 @@ describe('RCVConfigService', () => {
       .toThrow('inteiro maior ou igual a 1');
   });
 
+  it('ignora prazoOutros inválido quando o método automático o torna inativo', () => {
+    const config = baseConfig();
+    config['rcv:composicao-v2'].prazoOutros = { regra: 'apos', dias: '1,5' };
+
+    const normalized = RCVConfigService.validateAndNormalize('policy-rcv', config);
+
+    expect(normalized.modo).toBe('automatico');
+    expect(normalized.prazo_outros).toEqual({ regra: 'nunca' });
+  });
+
+  it('ignora prazoMdfe residual quando MDF-e não é documento aceito', () => {
+    const config = baseConfig();
+    config['rcv:documentos-aceitos'] = ['CT-e'];
+    config['rcv:composicao-v2'].prazoMdfe = { regra: 'apos', dias: 'inválido' };
+
+    const normalized = RCVConfigService.validateAndNormalize('policy-rcv', config);
+
+    expect(normalized.documentos_aceitos).toEqual(['CT-e']);
+    expect(normalized.prazo_mdfe).toEqual({ regra: 'nunca' });
+  });
+
   it('cria versão somente quando a semântica RC-V muda', () => {
     const config = baseConfig();
     const first = RCVConfigService.captureFromBusinessSettings('policy-rcv', config, 'user-a');
