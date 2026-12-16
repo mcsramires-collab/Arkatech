@@ -326,6 +326,24 @@ describe('RCVTripService — método A', () => {
     });
   });
 
+  it('fecha pelo worker mesmo sem novo documento, preservando a fronteira exata', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({ windowMinutes: 60, publicationMinutes: 60 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const trip = RCVTripService.confirmAcceptedAverbacao(a.id).trip!;
+
+      const atLimit = RCVTripService.refreshAllPublication('2026-11-10T09:00:00-03:00');
+      expect(atLimit.closed).toBe(0);
+      expect(trip.status).toBe('ABERTA');
+
+      const afterLimit = RCVTripService.refreshAllPublication('2026-11-10T09:00:00.001-03:00');
+      expect(afterLimit.closed).toBe(1);
+      expect(trip.status).toBe('FECHADA');
+      expect(trip.version).toBe(1);
+      expect(trip.initial_published_at).toBe('2026-11-10T12:00:00.001Z');
+    });
+  });
+
   it('é idempotente para a mesma averbação confirmada', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig());
