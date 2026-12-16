@@ -425,8 +425,21 @@ export interface Averbacao {
   protocolo_aceitacao_sefaz?: string; // nProt do protXXX/infProt do XML, usado na deduplicação
   raw_xml_id: string;
   recovery_token?: string;
-  /** Contexto RC-V normalizado e auditável usado pelo Método B. */
+  /**
+   * Contexto canônico recebido na origem. Em 54/55 é preservado sem aplicar regras RC-V para
+   * permitir uma réplica 59 posterior ao ACK/aprovação sem depender do request original.
+   */
+  rcv_input_context?: RCVInputContextDTO;
+  /** Contexto RC-V normalizado e auditável usado pelo Método B na própria apólice 59. */
   rcv_context?: RCVNormalizedInputContext;
+  /** Proveniência imutável da réplica 54/55 → 59. Ausente em averbações enviadas diretamente. */
+  replicated_from_averbacao_id?: string;
+  replicated_from_policy_id?: string;
+  replicated_from_ramo?: 'RCTRC' | 'RCDC';
+  replicated_from_protocolo_interno?: string;
+  replicated_at?: string;
+  replication_config_version_id?: string;
+  replication_config_version?: number;
   ambiente: TenantEnvironment;
   timestamp: string;
   created_at: string;

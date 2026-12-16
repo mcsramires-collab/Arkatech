@@ -5,6 +5,7 @@ import { RawDocumentService } from '../rawDocumentService';
 import { NotificationService } from '../notificationService';
 import { XMLParserService } from '../xmlParser';
 import { InsurerDispatchService } from '../insurerDispatchService';
+import { RCVReplicationService } from '../rcvReplicationService';
 import { normalizeAlphanumeric } from '../../utils/cnpj';
 import {
   DocumentIngestionSource,
@@ -275,6 +276,34 @@ export class DocumentIngestionService {
     };
   }
 
+  private static preserveRcvInputContext(
+    response: AverbacaoResponseDTO,
+    rcvContext: XmlIngestionInput['rcv_context']
+  ): void {
+    if (!rcvContext || !response.averbacao_id) return;
+    const record = dbStore.averbacoes.find((item) => item.id === response.averbacao_id);
+    if (!record) return;
+    record.rcv_input_context = rcvContext;
+    dbStore.persist();
+  }
+
+  private static replicateAcceptedSource(response: AverbacaoResponseDTO): void {
+    if (!response.averbacao_id || (response.status !== 'sucesso' && response.status !== 'aviso')) {
+      return;
+    }
+    const source = dbStore.averbacoes.find((item) => item.id === response.averbacao_id);
+    if (!source) return;
+    const policy = dbStore.policies.find((item) => item.id === source.policy_id);
+    if (!policy || (policy.ramo !== 'RCTRC' && policy.ramo !== 'RCDC')) return;
+
+    try {
+      RCVReplicationService.replicateFromAccepted(source.id);
+    } catch (error) {
+      // A averbação 54/55 já foi aceita e não pode ser revertida por falha da réplica 59.
+      console.error('[rcv] Falha ao replicar 54/55 para 59 no fluxo síncrono.', error);
+    }
+  }
+
   private static finishFiscalDocument(
     document: FiscalDocument,
     status: FiscalDocumentStatus,
@@ -285,7 +314,7 @@ export class DocumentIngestionService {
       .filter((id): id is string => Boolean(id));
 
     document.status = status;
-    document.averbacao_ids = Array.from(new Set(averbacaoIds));
+    document.averbacao_ids = Array.from(new Set([...document.averbacao_ids, ...averbacaoIds]));
     document.codigo_resultado = responses.map((response) => response.codigo).filter(Boolean).join(',');
     document.mensagem_resultado = responses.map((response) => response.mensagem).filter(Boolean).join(' | ');
     document.processed_at = new Date().toISOString();
@@ -359,7 +388,9 @@ export class DocumentIngestionService {
       { ...averbacaoInput, raw_xml_id: document.raw_xml_id },
       app_base_url
     );
+    this.preserveRcvInputContext(internalResult, input.rcv_context);
     const result = this.queueExternalConfirmation(input.tenant_id, internalResult);
+    this.replicateAcceptedSource(result);
     this.finishFiscalDocument(document, this.statusFromResponse(result), [result]);
 
     return result;
@@ -445,6 +476,7 @@ export class DocumentIngestionService {
           input.app_base_url
         );
         const resultado = this.queueExternalConfirmation(input.tenant_id, internalResult);
+        this.replicateAcceptedSource(resultado);
         rawResponses.push(resultado);
 
         return {
