@@ -11,6 +11,7 @@ import { aplicarAcaoDelegada } from '../services/delegatedActions';
 import { BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacMiddleware';
 import { resolveInsurerId, policyPertenceAoAtor, apenasInternalUser } from './adminHelpers';
+import { RCVConfigService, RCVConfigValidationError } from '../services/rcvConfigService';
 
 /**
  * Terceira parte de admin.ts (seções I a P) — extraída para arquivo próprio só por tamanho, ver
@@ -241,14 +242,57 @@ router.get('/policy-business-settings', requirePermission('apolices', 'ver'), (r
   return res.json({ status: 'sucesso', settings: settings ?? null });
 });
 
+// Leitura canônica da configuração RC-V. Mantém o blob legado acima por compatibilidade, mas
+// expõe o snapshot normalizado/versionado que o futuro motor de viagens deverá consumir.
+router.get('/policy-rcv-config', requirePermission('apolices', 'ver'), (req: BackofficeAuthenticatedRequest, res) => {
+  const { policy_id } = req.query;
+  if (!policyPertenceAoAtor(req, res, policy_id)) return;
+  const policy = dbStore.policies.find((p) => p.id === policy_id);
+  if (!policy || policy.ramo !== 'RCV') {
+    return res.status(409).json({
+      status: 'erro',
+      mensagem: 'A configuração RC-V só está disponível para apólices do ramo RCV.'
+    });
+  }
+  const versions = RCVConfigService.getVersions(String(policy_id));
+  return res.json({
+    status: 'sucesso',
+    current: versions[0] ?? null,
+    versions
+  });
+});
+
 router.put('/policy-business-settings', requirePermission('apolices', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
   const { policy_id, config } = req.body;
   if (!policyPertenceAoAtor(req, res, policy_id)) return;
-  if (typeof config !== 'object' || config === null) {
+  if (typeof config !== 'object' || config === null || Array.isArray(config)) {
     return res.status(400).json({
       status: 'erro',
       mensagem: 'config (objeto) é obrigatório.'
     });
+  }
+
+  const policy = dbStore.policies.find((p) => p.id === policy_id);
+  let rcvVersion:
+    | ReturnType<typeof RCVConfigService.captureFromBusinessSettings>
+    | undefined;
+  if (policy?.ramo === 'RCV' && RCVConfigService.hasVersionableConfig(config)) {
+    try {
+      rcvVersion = RCVConfigService.captureFromBusinessSettings(
+        String(policy_id),
+        config,
+        req.backoffice?.user_id ?? req.backoffice?.actor_type
+      );
+    } catch (error) {
+      if (error instanceof RCVConfigValidationError) {
+        return res.status(400).json({
+          status: 'erro',
+          codigo: 'RCV_CONFIG_INVALIDA',
+          mensagem: error.message
+        });
+      }
+      throw error;
+    }
   }
 
   let settings: PolicyBusinessSettings | undefined = dbStore.policyBusinessSettings.find(
@@ -264,7 +308,12 @@ router.put('/policy-business-settings', requirePermission('apolices', 'editar'),
   }
 
   dbStore.persist();
-  return res.json({ status: 'sucesso', settings });
+  return res.json({
+    status: 'sucesso',
+    settings,
+    rcv_config_version: rcvVersion?.version ?? null,
+    rcv_config_version_created: rcvVersion?.created ?? false
+  });
 });
 
 // --- M. Sublimites (lista por apólice) — ver PolicySublimite/TipoCondicaoSublimite em
