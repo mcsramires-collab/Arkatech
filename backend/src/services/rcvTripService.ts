@@ -22,7 +22,8 @@ export type RCVTripDecisionReason =
   | 'CONFIG_MISSING'
   | 'DOCUMENT_NOT_CONFIGURED'
   | 'DOCUMENT_TYPE_UNSUPPORTED'
-  | 'MDFE_DEFERRED'
+  | 'MDFE_RECONCILED'
+  | 'MDFE_REFERENCES_LINKED'
   | 'METHOD_B_BLOCKED_C30'
   | 'PRIMARY_TIME_MISSING'
   | 'ROUTE_UF_MISSING'
@@ -33,6 +34,8 @@ export interface RCVTripDecision {
   reason: RCVTripDecisionReason;
   trip?: RCVTrip;
   link?: RCVTripDocumentLink;
+  trips?: RCVTrip[];
+  links?: RCVTripDocumentLink[];
 }
 
 interface CandidateEvaluation {
@@ -228,20 +231,23 @@ export class RCVTripService {
     });
   }
 
+  private static parseRawDocument(averbacao: Averbacao): ParsedDocumentData | undefined {
+    const raw = dbStore.rawXmlStore.find((item) => item.id === averbacao.raw_xml_id);
+    if (!raw) return undefined;
+    try {
+      return XMLParserService.parse(raw.content_xml);
+    } catch {
+      return undefined;
+    }
+  }
+
   private static parseTripDocument(
     averbacao: Averbacao,
     config: RCVPolicyConfigVersion,
     acceptedAt: string
   ): ParsedTripDocument | RCVTripDecision {
-    const raw = dbStore.rawXmlStore.find((item) => item.id === averbacao.raw_xml_id);
-    if (!raw) return { status: 'SKIPPED', reason: 'RAW_DOCUMENT_MISSING' };
-
-    let parsed: ParsedDocumentData;
-    try {
-      parsed = XMLParserService.parse(raw.content_xml);
-    } catch {
-      return { status: 'SKIPPED', reason: 'RAW_DOCUMENT_MISSING' };
-    }
+    const parsed = this.parseRawDocument(averbacao);
+    if (!parsed) return { status: 'SKIPPED', reason: 'RAW_DOCUMENT_MISSING' };
 
     const accepted = finiteDate(acceptedAt);
     if (!accepted) return { status: 'SKIPPED', reason: 'PRIMARY_TIME_MISSING' };
