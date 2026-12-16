@@ -37,6 +37,8 @@ export interface RCVTripDecision {
 
 interface CandidateEvaluation {
   trip: RCVTrip;
+  config: RCVPolicyConfigVersion;
+  document: ParsedTripDocument;
   eligible: boolean;
   principalAmplitudeSeconds?: number;
   principalWindowSeconds?: number;
@@ -128,6 +130,10 @@ export class RCVTripService {
     return dbStore.rcvPolicyConfigVersions
       .filter((item) => item.policy_id === policyId)
       .sort((a, b) => b.version - a.version)[0];
+  }
+
+  private static configById(configVersionId: string): RCVPolicyConfigVersion | undefined {
+    return dbStore.rcvPolicyConfigVersions.find((item) => item.id === configVersionId);
   }
 
   private static activeLinks(tripId: string): RCVTripDocumentLink[] {
@@ -282,6 +288,8 @@ export class RCVTripService {
 
     return {
       trip,
+      config,
+      document,
       eligible,
       principalAmplitudeSeconds,
       principalWindowSeconds,
@@ -298,8 +306,7 @@ export class RCVTripService {
   }
 
   private static chooseCandidate(
-    candidates: CandidateEvaluation[],
-    config: RCVPolicyConfigVersion
+    candidates: CandidateEvaluation[]
   ): CandidateEvaluation | undefined {
     const eligible = candidates.filter((item) => item.eligible);
     if (!eligible.length) return undefined;
@@ -308,7 +315,10 @@ export class RCVTripService {
       const principal = (a.principalDistanceMs ?? Infinity) - (b.principalDistanceMs ?? Infinity);
       if (principal !== 0) return principal;
 
-      if (config.adicional) {
+      // RF-RCV-018: a distância de averbação só existe como segundo desempate quando
+      // a janela adicional está habilitada. Configurações históricas distintas não
+      // podem fazer uma candidata "ganhar" um critério que a outra nem possui.
+      if (a.config.adicional && b.config.adicional) {
         const acceptance = (a.averbacaoDistanceMs ?? Infinity) - (b.averbacaoDistanceMs ?? Infinity);
         if (acceptance !== 0) return acceptance;
       }
@@ -461,8 +471,12 @@ export class RCVTripService {
     }
 
     const acceptedAt = acceptedAtOverride ?? averbacao.timestamp ?? averbacao.created_at;
-    const document = this.parseTripDocument(averbacao, config, acceptedAt);
-    if ('status' in document) return document;
+
+    // A configuração atual governa a aceitação da nova averbação e a criação de uma nova
+    // viagem. Cada viagem já existente, porém, é avaliada com o snapshot que a criou
+    // (RF-RCV-044/RF-RCV-053), inclusive para documentos que chegam depois.
+    const currentDocument = this.parseTripDocument(averbacao, config, acceptedAt);
+    if ('status' in currentDocument) return currentDocument;
 
     const candidates = dbStore.rcvTrips.filter(
       (trip) =>
@@ -472,37 +486,52 @@ export class RCVTripService {
     );
 
     for (const trip of candidates) {
-      this.refreshPublication(trip, document.acceptedAt);
+      this.refreshPublication(trip, currentDocument.acceptedAt);
     }
 
-    const evaluations = candidates.map((trip) => this.evaluateCandidate(trip, document, config));
-    const chosen = this.chooseCandidate(evaluations, config);
+    const evaluations: CandidateEvaluation[] = [];
+    for (const trip of candidates) {
+      const tripConfig = this.configById(trip.config_version_id);
+      if (!tripConfig || tripConfig.modo !== 'automatico') continue;
+      const documentForTrip = this.parseTripDocument(averbacao, tripConfig, acceptedAt);
+      if ('status' in documentForTrip) continue;
+      evaluations.push(this.evaluateCandidate(trip, documentForTrip, tripConfig));
+    }
+    const chosen = this.chooseCandidate(evaluations);
 
     if (!chosen) {
-      const created = this.createTrip(averbacao, document, config, document.acceptedAt);
+      const created = this.createTrip(averbacao, currentDocument, config, currentDocument.acceptedAt);
       dbStore.persist();
       return { status: 'CREATED', reason: 'CREATED', ...created };
     }
 
     const trip = chosen.trip;
+    const appliedConfig = chosen.config;
+    const appliedDocument = chosen.document;
     const wasClosed = trip.status === 'FECHADA';
     if (wasClosed) {
       trip.version += 1;
       trip.updated_after_close_count += 1;
-      trip.last_updated_after_close_at = document.acceptedAt;
+      trip.last_updated_after_close_at = appliedDocument.acceptedAt;
     }
-    trip.updated_at = document.acceptedAt;
+    trip.updated_at = appliedDocument.acceptedAt;
 
-    const link = this.createLink(trip, averbacao, document, config, document.acceptedAt);
+    const link = this.createLink(
+      trip,
+      averbacao,
+      appliedDocument,
+      appliedConfig,
+      appliedDocument.acceptedAt
+    );
     this.appendEvent({
       trip_id: trip.id,
       tenant_id: trip.tenant_id,
       policy_id: trip.policy_id,
       event_type: wasClosed ? 'DOCUMENT_LINKED_AFTER_CLOSE' : 'DOCUMENT_LINKED',
       trip_version: trip.version,
-      occurred_at: document.acceptedAt,
+      occurred_at: appliedDocument.acceptedAt,
       averbacao_id: averbacao.id,
-      config_version_id: config.id,
+      config_version_id: appliedConfig.id,
       details: {
         link_id: link.id,
         principal_amplitude_seconds: chosen.principalAmplitudeSeconds,
@@ -510,9 +539,10 @@ export class RCVTripService {
         averbacao_amplitude_seconds: chosen.averbacaoAmplitudeSeconds,
         averbacao_window_seconds: chosen.averbacaoWindowSeconds,
         principal_distance_ms: chosen.principalDistanceMs,
-        averbacao_distance_ms: config.adicional ? chosen.averbacaoDistanceMs : undefined,
+        averbacao_distance_ms: appliedConfig.adicional ? chosen.averbacaoDistanceMs : undefined,
         route_classes: chosen.routeClasses,
-        reference_source: document.referenceSource,
+        reference_source: appliedDocument.referenceSource,
+        applied_trip_config_version: appliedConfig.version,
         updated_after_close: wasClosed
       }
     });
