@@ -5,7 +5,7 @@ import portalContract from '../contracts/portal-contract.v1.json';
 describe('Shared portal contract v1', () => {
   it('mantém os enums críticos alinhados ao domínio atual', () => {
     expect(portalContract.contract).toBe('arckatech-portals');
-    expect(portalContract.version).toBe('2026-12-16.2');
+    expect(portalContract.version).toBe('2026-12-16.3');
     expect(portalContract.enums.averbacao_status).toEqual([
       'SUCESSO',
       'ERRO',
@@ -27,6 +27,17 @@ describe('Shared portal contract v1', () => {
       'CANCELADA'
     ]);
     expect(portalContract.enums.rcv_trip_source).toEqual(['INFERRED', 'MDFE']);
+    expect(portalContract.enums.rcv_reference_source).toEqual([
+      'EMISSAO',
+      'AUTORIZACAO_SEFAZ',
+      'EMISSAO_FALLBACK_SEFAZ',
+      'EMBARQUE'
+    ]);
+    expect(portalContract.enums.rcv_trip_reference_source).toEqual([
+      'INFERRED_MIN_PRINCIPAL',
+      'INFERRED_MIN_BOARDING',
+      'MDFE_BOARDING'
+    ]);
     expect(portalContract.enums.rcv_trip_link_status).toEqual([
       'VIGENTE',
       'SUBSTITUIDO',
