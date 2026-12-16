@@ -125,6 +125,26 @@ function tripNumber(): string {
   return `RCV-${date}-${uuidv4().replace(/-/g, '').slice(0, 10).toUpperCase()}`;
 }
 
+function billingCompetenceSaoPaulo(iso: string | undefined): string | undefined {
+  if (!iso) return undefined;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return undefined;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts(date);
+  const year = parts.find((part) => part.type === 'year')?.value;
+  const month = parts.find((part) => part.type === 'month')?.value;
+  return year && month ? `${year}-${month}` : undefined;
+}
+
+function finiteTimestampValues(values: Array<string | undefined>): number[] {
+  return values
+    .map((value) => value ? new Date(value).getTime() : Number.NaN)
+    .filter((value) => Number.isFinite(value));
+}
+
 export class RCVTripService {
   private static currentConfig(policyId: string): RCVPolicyConfigVersion | undefined {
     return dbStore.rcvPolicyConfigVersions
@@ -140,6 +160,37 @@ export class RCVTripService {
     return dbStore.rcvTripDocumentLinks.filter(
       (item) => item.trip_id === tripId && item.status === 'VIGENTE'
     );
+  }
+
+
+  private static recomputeInferredReference(trip: RCVTrip): {
+    previous?: string;
+    current?: string;
+    competenceChanged: boolean;
+  } {
+    const previous = trip.reference_at;
+    const previousCompetence = trip.billing_competence;
+    const principalValues = finiteTimestampValues(
+      this.activeLinks(trip.id)
+        .filter((item) => item.source === 'INFERRED')
+        .map((item) => item.principal_timestamp)
+    );
+    if (!principalValues.length) {
+      trip.reference_at = undefined;
+      trip.billing_competence = undefined;
+      trip.reference_source = undefined;
+      return { previous, current: undefined, competenceChanged: previousCompetence !== undefined };
+    }
+    const current = new Date(Math.min(...principalValues)).toISOString();
+    const competence = billingCompetenceSaoPaulo(current);
+    trip.reference_at = current;
+    trip.billing_competence = competence;
+    trip.reference_source = 'INFERRED_MIN_PRINCIPAL';
+    return {
+      previous,
+      current,
+      competenceChanged: previousCompetence !== competence
+    };
   }
 
   private static appendEvent(params: Omit<RCVTripEvent, 'id'>): RCVTripEvent {
@@ -246,14 +297,19 @@ export class RCVTripService {
     config: RCVPolicyConfigVersion
   ): CandidateEvaluation {
     const links = this.activeLinks(trip.id);
-    const routeClasses = [...links.map((item) => item.route_class), document.routeClass];
+    const routeClasses = [
+      ...links
+        .map((item) => item.route_class)
+        .filter((item): item is RCVRouteClass => item !== undefined),
+      document.routeClass
+    ];
     const principalWindowSeconds = activeWindow(
       config,
       config.janela_principal_segundos,
       routeClasses
     );
     const principalValues = [
-      ...links.map((item) => new Date(item.principal_timestamp).getTime()),
+      ...finiteTimestampValues(links.map((item) => item.principal_timestamp)),
       document.principalMs
     ];
     const principalAmplitudeSeconds = amplitudeSeconds(principalValues);
@@ -283,7 +339,7 @@ export class RCVTripService {
         averbacaoAmplitudeSeconds <= averbacaoWindowSeconds + 1e-9;
     }
 
-    const existingPrincipal = links.map((item) => new Date(item.principal_timestamp).getTime());
+    const existingPrincipal = finiteTimestampValues(links.map((item) => item.principal_timestamp));
     const existingAcceptance = links.map((item) => new Date(item.accepted_at).getTime());
 
     return {
@@ -382,6 +438,9 @@ export class RCVTripService {
       version: 1,
       origin_uf: document.originUf,
       destination_uf: document.destinationUf,
+      reference_at: document.principalTimestamp,
+      billing_competence: billingCompetenceSaoPaulo(document.principalTimestamp),
+      reference_source: 'INFERRED_MIN_PRINCIPAL',
       config_version_id: config.id,
       config_version: config.version,
       first_acceptance_at: acceptedAt,
@@ -523,6 +582,7 @@ export class RCVTripService {
       appliedConfig,
       appliedDocument.acceptedAt
     );
+    const referenceChange = this.recomputeInferredReference(trip);
     this.appendEvent({
       trip_id: trip.id,
       tenant_id: trip.tenant_id,
@@ -543,6 +603,10 @@ export class RCVTripService {
         route_classes: chosen.routeClasses,
         reference_source: appliedDocument.referenceSource,
         applied_trip_config_version: appliedConfig.version,
+        reference_at_before: referenceChange.previous,
+        reference_at_after: referenceChange.current,
+        billing_competence: trip.billing_competence,
+        competence_changed: referenceChange.competenceChanged,
         updated_after_close: wasClosed
       }
     });
