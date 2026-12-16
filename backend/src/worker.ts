@@ -18,33 +18,62 @@ async function tick(): Promise<void> {
       return;
     }
 
-    const response = await fetch(`${API_BASE_URL}/internal/insurer-dispatches/process`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-internal-api-key': INTERNAL_API_KEY
-      },
-      body: JSON.stringify({ limit: BATCH_LIMIT })
-    });
+    const headers = {
+      'content-type': 'application/json',
+      'x-internal-api-key': INTERNAL_API_KEY
+    };
 
-    const body = await response.text();
-    if (!response.ok) {
-      console.error(`[worker] API respondeu HTTP ${response.status}: ${body}`);
-      return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/internal/insurer-dispatches/process`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ limit: BATCH_LIMIT })
+      });
+      const body = await response.text();
+      if (!response.ok) {
+        console.error(`[worker] insurer-dispatch HTTP ${response.status}: ${body}`);
+      } else {
+        try {
+          const parsed = JSON.parse(body) as { processed?: number; confirmed?: number; retried?: number; failed?: number; blocked?: number };
+          if ((parsed.processed || 0) > 0) {
+            console.log(
+              `[worker] insurer-dispatch processed=${parsed.processed || 0} confirmed=${parsed.confirmed || 0} retried=${parsed.retried || 0} failed=${parsed.failed || 0} blocked=${parsed.blocked || 0}`
+            );
+          }
+        } catch {
+          console.log(`[worker] insurer-dispatch: ${body}`);
+        }
+      }
+    } catch (error) {
+      console.error('[worker] Falha no processador de despacho:', error);
     }
 
     try {
-      const parsed = JSON.parse(body) as { processed?: number; confirmed?: number; retried?: number; failed?: number; blocked?: number };
-      if ((parsed.processed || 0) > 0) {
-        console.log(
-          `[worker] insurer-dispatch processed=${parsed.processed || 0} confirmed=${parsed.confirmed || 0} retried=${parsed.retried || 0} failed=${parsed.failed || 0} blocked=${parsed.blocked || 0}`
-        );
+      const response = await fetch(`${API_BASE_URL}/internal/rcv-trips/refresh-publication`, {
+        method: 'POST',
+        headers,
+        body: '{}'
+      });
+      const body = await response.text();
+      if (!response.ok) {
+        console.error(`[worker] rcv-publication HTTP ${response.status}: ${body}`);
+      } else {
+        try {
+          const parsed = JSON.parse(body) as { checked?: number; closed?: number };
+          if ((parsed.closed || 0) > 0) {
+            console.log(
+              `[worker] rcv-publication checked=${parsed.checked || 0} closed=${parsed.closed || 0}`
+            );
+          }
+        } catch {
+          console.log(`[worker] rcv-publication: ${body}`);
+        }
       }
-    } catch {
-      console.log(`[worker] insurer-dispatch: ${body}`);
+    } catch (error) {
+      console.error('[worker] Falha ao atualizar publicação RC-V:', error);
     }
   } catch (error) {
-    console.error('[worker] Falha ao chamar processador de despacho:', error);
+    console.error('[worker] Falha inesperada no ciclo do worker:', error);
   } finally {
     running = false;
   }
