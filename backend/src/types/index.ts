@@ -438,6 +438,8 @@ export interface Averbacao {
   replicated_from_ramo?: 'RCTRC' | 'RCDC';
   replicated_from_protocolo_interno?: string;
   replicated_at?: string;
+  replication_config_version_id?: string;
+  replication_config_version?: number;
   ambiente: TenantEnvironment;
   timestamp: string;
   created_at: string;
