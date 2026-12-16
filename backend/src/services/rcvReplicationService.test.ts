@@ -469,6 +469,7 @@ describe('RC-V RF-RCV-032 — replicação automática 54/55 → 59', () => {
         DocumentIngestionService.processXml({
           tenant_id: 'tenant-repl',
           source: 'API',
+          app_base_url: 'http://localhost',
           ramo: 'RCTRC',
           policy_id: 'policy-source',
           xml_content: fiscalDocument('35261112345678000190570010000012341000099999')
