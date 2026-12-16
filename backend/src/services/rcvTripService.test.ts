@@ -620,6 +620,41 @@ describe('RCVTripService — método A', () => {
     });
   });
 
+  it('não usa referência de MDF-e cancelado para documento que chega depois', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig());
+      const futureKey = 'CTE-DEPOIS-CANCELAMENTO';
+      const mdfe = accepted({
+        id: 'M-CANCELLED-FIRST',
+        type: 'MDFE',
+        emission: '2026-11-10T08:00:00-03:00',
+        acceptedAt: '2026-11-10T08:00:00-03:00',
+        referencedCteKeys: [futureKey]
+      });
+      const manifest = RCVTripService.confirmAcceptedAverbacao(mdfe.id);
+      expect(manifest.trip?.source).toBe('MDFE');
+
+      mdfe.status = 'CANCELADO';
+      RCVTripService.applyCancellation(mdfe.id, '2026-11-10T08:05:00-03:00');
+      expect(manifest.trip?.status).toBe('CANCELADA');
+
+      const ct = accepted({
+        id: 'CT-AFTER-CANCEL',
+        key: futureKey,
+        emission: '2026-11-10T08:20:00-03:00',
+        acceptedAt: '2026-11-10T08:21:00-03:00'
+      });
+      const result = RCVTripService.confirmAcceptedAverbacao(ct.id);
+
+      expect(result.status).toBe('CREATED');
+      expect(result.trip?.source).toBe('INFERRED');
+      expect(result.trip?.id).not.toBe(manifest.trip?.id);
+      expect(dbStore.rcvTripDocumentLinks.some(
+        (link) => link.trip_id === manifest.trip?.id && link.averbacao_id === ct.id && link.status === 'VIGENTE'
+      )).toBe(false);
+    });
+  });
+
   it('reprocessar o mesmo MDF-e é idempotente para referências, vínculos e eventos', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig());
