@@ -136,6 +136,51 @@ function activeSeconds(
   return windows.flatMap((window) => routes.map((route) => window[route] as number));
 }
 
+function validateWindowCaps(
+  mode: 'automatico' | 'embarque',
+  additional: boolean,
+  byRoute: boolean,
+  principal: RCVJanelaNormalizada,
+  averbacao: RCVJanelaNormalizada,
+  embarque: RCVJanelaNormalizada
+): void {
+  const windows = mode === 'embarque'
+    ? [{ name: 'embarque', value: embarque }]
+    : [
+        { name: 'principal', value: principal },
+        ...(additional ? [{ name: 'averbacao', value: averbacao }] : [])
+      ];
+
+  const capsSeconds: Record<keyof RCVJanelaNormalizada, number> = {
+    padrao: 24 * 3600,
+    municipal: 2 * 3600,
+    intraestadual: 12 * 3600,
+    interestadual: 24 * 3600
+  };
+  const routes: (keyof RCVJanelaNormalizada)[] = byRoute
+    ? ['municipal', 'intraestadual', 'interestadual']
+    : ['padrao'];
+
+  for (const window of windows) {
+    for (const route of routes) {
+      const value = window.value[route];
+      if (typeof value === 'number' && value > capsSeconds[route] + 1e-9) {
+        const label = route === 'padrao'
+          ? 'janela única'
+          : route === 'municipal'
+            ? 'janela municipal'
+            : route === 'intraestadual'
+              ? 'janela intermunicipal na mesma UF'
+              : 'janela interestadual';
+        const capHours = capsSeconds[route] / 3600;
+        throw new RCVConfigValidationError(
+          `RC-V ${window.name}: ${label} não pode exceder ${capHours}h.`
+        );
+      }
+    }
+  }
+}
+
 export class RCVConfigService {
   public static hasVersionableConfig(config: Record<string, any>): boolean {
     return isRecord(config[CHAVE_COMPOSICAO]);
@@ -206,6 +251,7 @@ export class RCVConfigService {
     }
 
     if (temNaoMdfe) {
+      validateWindowCaps(modo, adicional, porTrajeto, principal, averbacao, embarque);
       const active = activeSeconds(modo, adicional, porTrajeto, principal, averbacao, embarque);
       const maxWindow = Math.max(...active);
       if ((publicacao as number) + 1e-6 < maxWindow) {
