@@ -5,6 +5,7 @@ import { dbStore } from './dbStore';
 import { NotificationService } from './notificationService';
 import { Averbacao, Policy, Tenant } from '../types';
 import { RCVTripService } from './rcvTripService';
+import { RCVReplicationService } from './rcvReplicationService';
 
 export type InsurerDispatchStatus =
   | 'PENDING'
@@ -207,6 +208,32 @@ function buildPayload(
 }
 
 export class InsurerDispatchService {
+  /**
+   * Converte um aceite interno em PENDENTE_ENVIO quando o tenant/documento é de produção real.
+   * Idempotente por averbacao_id via enqueue().
+   */
+  static queueValidatedAverbacao(averbacaoId: string): Averbacao | undefined {
+    const averbacao = dbStore.averbacoes.find((item) => item.id === averbacaoId);
+    if (!averbacao) return undefined;
+    const policy = dbStore.policies.find((item) => item.id === averbacao.policy_id);
+    const tenant = dbStore.tenants.find((item) => item.id === averbacao.tenant_id);
+    if (!policy || !tenant) return averbacao;
+    if (tenant.ambiente !== 'producao' || averbacao.tp_amb_sefaz === 2) return averbacao;
+    if (averbacao.status !== 'SUCESSO' && averbacao.status !== 'PENDENTE_ENVIO') return averbacao;
+
+    const dispatch = this.enqueue({ averbacao, policy, tenant });
+    delete averbacao.numero_averbacao;
+    averbacao.status = 'PENDENTE_ENVIO';
+    averbacao.insurer_dispatch_id = dispatch.id;
+    averbacao.codigo_resposta = 'PENDING_INSURER_DISPATCH';
+    averbacao.mensagem_resposta =
+      dispatch.status === 'BLOCKED_CONFIG'
+        ? 'Averbação validada internamente, mas o adapter da seguradora ainda não está configurado. O envio permanece pendente.'
+        : 'Averbação validada internamente e enfileirada para confirmação da seguradora.';
+    dbStore.persist();
+    return averbacao;
+  }
+
   static enqueue(params: {
     averbacao: Averbacao;
     policy: Policy;
@@ -382,6 +409,21 @@ export class InsurerDispatchService {
                 // O ACK externo já foi confirmado e não pode ser revertido por uma falha de
                 // enriquecimento RC-V. A inconsistência permanece visível nos logs/auditoria.
                 console.error('[rcv] Falha ao compor viagem após ACK da seguradora.', error);
+              }
+            } else if (policy.ramo === 'RCTRC' || policy.ramo === 'RCDC') {
+              try {
+                const replication = RCVReplicationService.replicateFromAccepted(averbacao.id);
+                if (replication.target_averbacao_id) {
+                  const target = dbStore.averbacoes.find(
+                    (record) => record.id === replication.target_averbacao_id
+                  );
+                  if (target?.status === 'SUCESSO') {
+                    this.queueValidatedAverbacao(target.id);
+                  }
+                }
+              } catch (error) {
+                // O ACK 54/55 é definitivo; falha na réplica 59 não pode revertê-lo.
+                console.error('[rcv] Falha ao replicar 54/55 para 59 após ACK externo.', error);
               }
             }
 
