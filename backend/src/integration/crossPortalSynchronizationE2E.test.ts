@@ -181,7 +181,12 @@ describe('E2E cross-portal synchronization', () => {
         expect(settingsResponse.status).toBe(200);
         const settingsBody = await settingsResponse.json() as any;
         expect(settingsBody.status).toBe('sucesso');
-        expect(settingsBody.rcv_config_version).toBe(1);
+        expect(settingsBody.rcv_config_version).toMatchObject({
+          version: 1,
+          policy_id: 'policy-cross-e2e',
+          modo: 'automatico',
+          referencia: 'emissao'
+        });
         expect(settingsBody.rcv_config_version_created).toBe(true);
 
         // 2) O Segurado envia pela mesma rota multipart usada pelo portal.
