@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { dbStore } from './dbStore';
 import { InsurerDispatchService } from './insurerDispatchService';
+import { RCVConfigService } from './rcvConfigService';
 import type { Averbacao, Policy, Tenant } from '../types';
 
 function fixture() {
@@ -143,6 +144,105 @@ describe('InsurerDispatchService', () => {
 
       const outboxText = fs.readFileSync(path.join(dataDir, 'insurer_dispatch_outbox.json'), 'utf-8');
       expect(outboxText).not.toContain('secret-only-in-env');
+    });
+  });
+
+  it('só compõe viagem RC-V em produção depois do ACK externo', async () => {
+    process.env.INSURER_ADAPTER_URL = 'https://adapter.invalid/averbar';
+    process.env.INSURER_ADAPTER_TOKEN = 'secret-only-in-env';
+
+    await dbStore.runTestLabEphemeral(async () => {
+      const { tenant, policy, averbacao } = fixture();
+      policy.ramo = 'RCV';
+      (averbacao as any).status = 'PENDENTE_ENVIO';
+      averbacao.timestamp = '2026-11-10T08:00:00-03:00';
+      averbacao.created_at = averbacao.timestamp;
+
+      dbStore.tenants = [tenant];
+      dbStore.policies = [policy];
+      dbStore.averbacoes = [averbacao];
+      dbStore.rcvPolicyConfigVersions = [];
+      dbStore.rcvTrips = [];
+      dbStore.rcvTripDocumentLinks = [];
+      dbStore.rcvTripEvents = [];
+
+      RCVConfigService.captureFromBusinessSettings(policy.id, {
+        'rcv:documentos-aceitos': ['CT-e'],
+        'rcv:transporte-aceitos': ['ETC', 'CTC', 'TAC', 'Transporte Próprio'],
+        'rcv:replicacao-automatica': true,
+        'rcv:exigir-tag': false,
+        'rcv:exigir-tag-transporte': false,
+        'rcv:composicao-v2': {
+          modo: 'automatico',
+          referencia: 'emissao',
+          adicional: false,
+          porTrajeto: false,
+          placa: false,
+          motorista: false,
+          principal: {
+            padrao: { valor: '60', unidade: 'Minutos' },
+            municipal: { valor: '60', unidade: 'Minutos' },
+            intraestadual: { valor: '60', unidade: 'Minutos' },
+            interestadual: { valor: '60', unidade: 'Minutos' }
+          },
+          averbacao: {
+            padrao: { valor: '180', unidade: 'Minutos' },
+            municipal: { valor: '180', unidade: 'Minutos' },
+            intraestadual: { valor: '180', unidade: 'Minutos' },
+            interestadual: { valor: '180', unidade: 'Minutos' }
+          },
+          embarque: {
+            padrao: { valor: '60', unidade: 'Minutos' },
+            municipal: { valor: '60', unidade: 'Minutos' },
+            intraestadual: { valor: '60', unidade: 'Minutos' },
+            interestadual: { valor: '60', unidade: 'Minutos' }
+          },
+          publicacao: { valor: '180', unidade: 'Minutos' },
+          prazoMdfe: { regra: 'nunca', dias: '2' },
+          prazoOutros: { regra: 'nunca', dias: '2' }
+        }
+      }, 'test');
+
+      dbStore.rawXmlStore = [{
+        id: averbacao.raw_xml_id,
+        tenant_id: tenant.id,
+        content_xml: JSON.stringify({
+          tipoDocumento: 'CTE',
+          chaveDocumento: averbacao.chave_documento,
+          numeroDocumento: '123',
+          valorCarga: 1000,
+          dataEmissao: '2026-11-10T08:00:00-03:00',
+          ufOrigem: 'SP',
+          ufDestino: 'SP',
+          municipioOrigem: 'Campinas',
+          municipioDestino: 'Campinas'
+        }),
+        hash_sha256: 'hash-rcv-dispatch',
+        encrypted_aes256: false,
+        created_at: averbacao.created_at
+      }];
+      dbStore.fiscalDocuments = [];
+
+      global.fetch = jest.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          status: 'sucesso',
+          numero_averbacao: 'SEG-RCV-001',
+          protocolo: 'PROTO-RCV-001'
+        })
+      } as any)) as typeof fetch;
+
+      InsurerDispatchService.enqueue({ tenant, policy, averbacao });
+      expect(dbStore.rcvTrips).toHaveLength(0);
+
+      const result = await InsurerDispatchService.processDue(10);
+
+      expect(result.confirmed).toBe(1);
+      expect(averbacao.status).toBe('SUCESSO');
+      expect(dbStore.rcvTrips).toHaveLength(1);
+      expect(dbStore.rcvTripDocumentLinks).toHaveLength(1);
+      expect(dbStore.rcvTripDocumentLinks[0]?.averbacao_id).toBe(averbacao.id);
     });
   });
 
