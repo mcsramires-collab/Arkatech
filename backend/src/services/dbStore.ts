@@ -695,6 +695,38 @@ class DBStore {
         orientacao_correcao:
           'Fale com sua seguradora/corretora para avaliar uma exceção, ou verifique se a data de embarque informada está correta.',
         updated_at: new Date().toISOString()
+      },
+      {
+        id: uuidv4(),
+        codigo: 'ERR-RCV-046',
+        tipo: 'erro',
+        categoria: 'APOLICE',
+        texto_padrao:
+          'RC-V Método B: data e hora de embarque são obrigatórias e devem ser válidas. Valor recebido: [DATA_EMBARQUE].',
+        texto_customizado:
+          'RC-V Método B: data e hora de embarque são obrigatórias e devem ser válidas. Valor recebido: [DATA_EMBARQUE].',
+        placeholders: ['[DATA_EMBARQUE]'],
+        explicacao_nao_tecnica:
+          'A apólice RC-V está configurada para formar viagens pela data e hora de embarque. Sem um horário completo e válido, o ramo 59 não pode ser aceito.',
+        orientacao_correcao:
+          'Informe a data e a hora de embarque no contexto RC-V canônico e reenvie. O sistema não usa emissão ou autorização como fallback no Método B.',
+        updated_at: new Date().toISOString()
+      },
+      {
+        id: uuidv4(),
+        codigo: 'ERR-RCV-047',
+        tipo: 'erro',
+        categoria: 'APOLICE',
+        texto_padrao:
+          'RC-V Método B: a averbação ficou fora do prazo configurado em relação ao embarque [DATA_EMBARQUE]. Limite: [PRAZO_LIMITE].',
+        texto_customizado:
+          'RC-V Método B: a averbação ficou fora do prazo configurado em relação ao embarque [DATA_EMBARQUE]. Limite: [PRAZO_LIMITE].',
+        placeholders: ['[DATA_EMBARQUE]', '[PRAZO_LIMITE]'],
+        explicacao_nao_tecnica:
+          'O horário da averbação não atende ao prazo de embarque configurado para esta apólice RC-V.',
+        orientacao_correcao:
+          'Confira o horário de embarque e a regra de prazo configurada. Na regra “antes”, igualdade com o horário de embarque também é recusada.',
+        updated_at: new Date().toISOString()
       }
     ];
   }

@@ -425,6 +425,8 @@ export interface Averbacao {
   protocolo_aceitacao_sefaz?: string; // nProt do protXXX/infProt do XML, usado na deduplicação
   raw_xml_id: string;
   recovery_token?: string;
+  /** Contexto RC-V normalizado e auditável usado pelo Método B. */
+  rcv_context?: RCVNormalizedInputContext;
   ambiente: TenantEnvironment;
   timestamp: string;
   created_at: string;
@@ -833,6 +835,37 @@ export type RCVReferenciaHorario = 'emissao' | 'sefaz';
 export type RCVTipoDocumentoAceito = 'MDF-e' | 'CT-e' | 'NF-e' | 'Documentos não fiscais';
 export type RCVTipoTransporte = 'ETC' | 'CTC' | 'TAC' | 'Transporte Próprio';
 
+export interface RCVInputContextDTO {
+  /**
+   * Contexto canônico do motor, independente do layout de origem.
+   * Formato aceito nesta camada: ISO local ou offset-aware com DATA + HORA.
+   * Ex.: 2026-11-10T10:30, 2026-11-10T10:30:45.123-03:00.
+   * Sem offset explícito, o literal é interpretado em America/Sao_Paulo.
+   */
+  boarding_datetime?: string;
+  transport_type?: RCVTipoTransporte;
+  plates?: string[];
+  drivers?: string[];
+}
+
+export interface RCVBoardingAudit {
+  raw: string;
+  instant_utc: string;
+  timezone: 'America/Sao_Paulo';
+  interpretation: 'EXPLICIT_OFFSET' | 'AMERICA_SAO_PAULO_DEFAULT';
+  original_offset: string;
+  local_sao_paulo: string;
+}
+
+export interface RCVNormalizedInputContext {
+  boarding?: RCVBoardingAudit;
+  boarding_input_raw?: string;
+  boarding_validation_error?: 'MISSING' | 'INVALID' | 'DEADLINE_EXCEEDED';
+  transport_type?: RCVTipoTransporte;
+  plates?: string[];
+  drivers?: string[];
+}
+
 export interface RCVPrazoNormalizado {
   regra: RCVPrazoRegra;
   dias?: number;
@@ -880,11 +913,18 @@ export interface RCVPolicyConfigVersion {
 
 
 export type RCVTripStatus = 'ABERTA' | 'FECHADA' | 'SUBSTITUIDA' | 'CANCELADA';
-export type RCVTripReferenceSource = 'INFERRED_MIN_PRINCIPAL' | 'MDFE_BOARDING';
+export type RCVTripReferenceSource =
+  | 'INFERRED_MIN_PRINCIPAL'
+  | 'INFERRED_MIN_BOARDING'
+  | 'MDFE_BOARDING';
 export type RCVTripSource = 'INFERRED' | 'MDFE';
 export type RCVTripLinkStatus = 'VIGENTE' | 'SUBSTITUIDO' | 'DESVINCULADO';
 export type RCVRouteClass = 'municipal' | 'intraestadual' | 'interestadual';
-export type RCVReferenceSource = 'EMISSAO' | 'AUTORIZACAO_SEFAZ' | 'EMISSAO_FALLBACK_SEFAZ';
+export type RCVReferenceSource =
+  | 'EMISSAO'
+  | 'AUTORIZACAO_SEFAZ'
+  | 'EMISSAO_FALLBACK_SEFAZ'
+  | 'EMBARQUE';
 export type RCVTripEventType =
   | 'TRIP_CREATED'
   | 'TRIP_CLOSED'
@@ -909,7 +949,11 @@ export interface RCVTrip {
   version: number;
   origin_uf: string;
   destination_uf: string;
-  /** Menor horário principal dos vínculos inferidos; MDF-e usará embarque quando o layout C-30 for fechado. */
+  /**
+   * Método A: menor horário principal (emissão/autorização).
+   * Método B: menor data/hora de embarque canônica.
+   * MDF-e seguirá usando o embarque nativo somente quando o layout C-30 for fechado.
+   */
   reference_at?: string;
   billing_competence?: string;
   reference_source?: RCVTripReferenceSource;
@@ -941,9 +985,11 @@ export interface RCVTripDocumentLink {
   status: RCVTripLinkStatus;
   source: RCVTripSource;
   accepted_at: string;
-  /** Obrigatórios na composição inferida. Em vínculo soberano MDF-e podem ficar ausentes até
-   * o dado individual estar disponível; nunca são inventados para completar relatório. */
+  /** Horário de composição do vínculo. No Método A é emissão/autorização; no Método B é embarque. */
   principal_timestamp?: string;
+  /** Método B preserva também o embarque explicitamente para relatório/auditoria. */
+  boarding_timestamp?: string;
+  boarding_raw?: string;
   reference_source?: RCVReferenceSource;
   route_class?: RCVRouteClass;
   origin_uf?: string;

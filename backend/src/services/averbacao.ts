@@ -3,7 +3,15 @@ import { randomBytes } from 'crypto';
 import { normalizeAlphanumeric, normalizeCnpj } from '../utils/cnpj';
 import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
-import { Tenant, Policy, RamoApolice, Averbacao, RecoverySession } from '../types';
+import {
+  Tenant,
+  Policy,
+  RamoApolice,
+  Averbacao,
+  RecoverySession,
+  RCVInputContextDTO,
+  RCVNormalizedInputContext
+} from '../types';
 import { XMLParserService } from './xmlParser';
 import { RuleEngineService } from './ruleEngine';
 import { ResponseEngine } from './responseEngine';
@@ -13,6 +21,7 @@ import { validatePolicyDocumentDate } from './policyValidity';
 import { PolicyFinancialLimitsService } from './policyFinancialLimits';
 import { DocumentTitularityService } from './documentTitularity';
 import { RCVTripService } from './rcvTripService';
+import { RCVMethodBService } from './rcvMethodB';
 
 export interface AverbacaoRequestDTO {
   tenant_id: string;
@@ -22,6 +31,8 @@ export interface AverbacaoRequestDTO {
   raw_xml_id?: string;
   recovery_token?: string;
   supplemented_vars?: Record<string, any>;
+  /** Contexto canônico do RC-V; adaptadores externos mapeiam seus layouts para este contrato. */
+  rcv_context?: RCVInputContextDTO;
   codigo_liberacao?: string;
 }
 
@@ -69,8 +80,9 @@ export class AverbacaoService {
     parsedDoc: ReturnType<typeof XMLParserService.parse>,
     rawXmlId: string,
     fmt: { codigo: string; mensagem: string },
-    regrasAplicadas: string[]
-  ): void {
+    regrasAplicadas: string[],
+    rcvContext?: RCVNormalizedInputContext
+  ): Averbacao {
     const timestampISO = new Date(now()).toISOString();
     const erroRecord: Averbacao = {
       id: uuidv4(),
@@ -94,12 +106,14 @@ export class AverbacaoService {
       cnpj_tomador: parsedDoc.cnpjTomador,
       protocolo_aceitacao_sefaz: parsedDoc.protocoloAceitacaoSefaz,
       raw_xml_id: rawXmlId,
+      ...(rcvContext ? { rcv_context: rcvContext } : {}),
       ambiente: tenant.ambiente,
       timestamp: timestampISO,
       created_at: timestampISO
     };
     dbStore.averbacoes.unshift(erroRecord);
     dbStore.persist();
+    return erroRecord;
   }
 
   private static persistPendente(
@@ -512,6 +526,45 @@ export class AverbacaoService {
       }
     }
 
+    let normalizedRcvContext: RCVNormalizedInputContext | undefined;
+    if (policy.ramo === 'RCV' && parsedDoc.tipoDocumento !== 'MDFE') {
+      const rcvConfig = dbStore.rcvPolicyConfigVersions
+        .filter((item) => item.policy_id === policy!.id)
+        .sort((a, b) => b.version - a.version)[0];
+
+      if (rcvConfig?.modo === 'embarque') {
+        const attemptedAt = new Date(now()).toISOString();
+        const methodB = RCVMethodBService.validate(dto.rcv_context, rcvConfig, attemptedAt);
+        normalizedRcvContext = methodB.context;
+        if (!methodB.ok) {
+          const replacements = {
+            DATA_EMBARQUE: methodB.context.boarding_input_raw ?? 'não informada',
+            PRAZO_LIMITE: methodB.deadline_iso ?? 'não aplicável'
+          };
+          const fmt = ResponseEngine.formatResponse(methodB.code, replacements);
+          regrasAplicadas.push(
+            `RC-V Método B recusado: ${methodB.context.boarding_validation_error ?? 'INVALID'}.`
+          );
+          const registro = this.persistErro(
+            tenant,
+            policy,
+            parsedDoc,
+            rawXmlRecord.id,
+            fmt,
+            regrasAplicadas,
+            methodB.context
+          );
+          return this.erro(methodB.code, replacements, {
+            averbacao_id: registro.id,
+            protocolo_interno_averbacao: registro.protocolo_interno_averbacao
+          });
+        }
+        regrasAplicadas.push(
+          `RC-V Método B: embarque normalizado em ${methodB.context.boarding?.instant_utc} (${methodB.context.boarding?.interpretation}).`
+        );
+      }
+    }
+
     const prazoErro = this.checkPrazos(businessConfig, parsedDoc.tagsMap);
     if (prazoErro) {
       const fmt = ResponseEngine.formatResponse(prazoErro.codigo, prazoErro.replacements);
@@ -559,6 +612,7 @@ export class AverbacaoService {
       protocolo_aceitacao_sefaz: parsedDoc.protocoloAceitacaoSefaz,
       raw_xml_id: rawXmlRecord.id,
       recovery_token: dto.recovery_token,
+      ...(normalizedRcvContext ? { rcv_context: normalizedRcvContext } : {}),
       ambiente: tenant.ambiente,
       timestamp: timestampISO,
       created_at: timestampISO

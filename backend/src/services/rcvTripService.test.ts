@@ -443,14 +443,14 @@ describe('RCVTripService — método A', () => {
     });
   });
 
-  it('não inventa Método B enquanto C-30 estiver em aberto', async () => {
+  it('Método B sem contexto canônico de embarque não cria viagem nem usa fallback', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig({ modo: 'embarque' }));
       const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
 
       const decision = RCVTripService.confirmAcceptedAverbacao(a.id);
 
-      expect(decision).toEqual({ status: 'SKIPPED', reason: 'METHOD_B_BLOCKED_C30' });
+      expect(decision).toEqual({ status: 'SKIPPED', reason: 'METHOD_B_BOARDING_MISSING' });
       expect(dbStore.rcvTrips).toHaveLength(0);
     });
   });

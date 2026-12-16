@@ -30,7 +30,7 @@ router.post('/', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
     });
   }
 
-  const { ramo, xml_content, recovery_token, supplemented_vars } = req.body;
+  const { ramo, xml_content, recovery_token, supplemented_vars, rcv_context } = req.body;
 
   if (!ramo || !xml_content) {
     return res.status(400).json({
@@ -49,7 +49,8 @@ router.post('/', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
     ramo,
     xml_content,
     recovery_token,
-    supplemented_vars
+    supplemented_vars,
+    rcv_context
   });
 
   const statusCode = result.status === 'erro' ? 400 : 200;
