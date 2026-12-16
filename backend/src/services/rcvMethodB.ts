@@ -4,6 +4,7 @@ import type {
   RCVNormalizedInputContext,
   RCVPolicyConfigVersion
 } from '../types';
+import { isCnpjDvValid, normalizeCnpj } from '../utils/cnpj';
 
 const ZONE = 'America/Sao_Paulo';
 
@@ -25,11 +26,106 @@ export type RCVMethodBValidation =
     }
   | {
       ok: false;
-      code: 'ERR-RCV-046' | 'ERR-RCV-047';
+      code:
+        | 'ERR-RCV-046'
+        | 'ERR-RCV-047'
+        | 'ERR-RCV-055-PLACA'
+        | 'ERR-RCV-055-MOTORISTA';
       message: string;
       context: RCVNormalizedInputContext;
       deadline_iso?: string;
     };
+
+type NormalizedValues = {
+  valid: string[];
+  invalid: string[];
+};
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+function normalizePlateValues(values: string[] | undefined): NormalizedValues {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+
+  for (const rawValue of values ?? []) {
+    const raw = String(rawValue ?? '').trim();
+    if (!raw) continue;
+    // RF-RCV-055: remove hífen/espaços e converte para maiúsculas.
+    const normalized = raw.toUpperCase().replace(/[\s-]+/g, '');
+    const isOldBrazilian = /^[A-Z]{3}\d{4}$/.test(normalized);
+    const isMercosur = /^[A-Z]{3}\d[A-Z]\d{2}$/.test(normalized);
+    if (isOldBrazilian || isMercosur) valid.push(normalized);
+    else invalid.push(raw);
+  }
+
+  return { valid: unique(valid), invalid: unique(invalid) };
+}
+
+function normalizeCpf(value: string): string {
+  return value.replace(/[^0-9]/g, '');
+}
+
+function isValidCpf(value: string): boolean {
+  const cpf = normalizeCpf(value);
+  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
+
+  const digit = (length: number, factorStart: number): number => {
+    let sum = 0;
+    for (let index = 0; index < length; index += 1) {
+      sum += Number(cpf[index]) * (factorStart - index);
+    }
+    const remainder = (sum * 10) % 11;
+    return remainder === 10 ? 0 : remainder;
+  };
+
+  return digit(9, 10) === Number(cpf[9]) && digit(10, 11) === Number(cpf[10]);
+}
+
+function normalizeDriverValues(values: string[] | undefined): NormalizedValues {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+
+  for (const rawValue of values ?? []) {
+    const raw = String(rawValue ?? '').trim();
+    if (!raw) continue;
+
+    const digits = normalizeCpf(raw);
+    if (digits.length === 11 && isValidCpf(digits)) {
+      valid.push(digits);
+      continue;
+    }
+
+    // CNPJ usa a utilidade oficial do projeto, inclusive formato alfanumérico 2026.
+    const cnpj = normalizeCnpj(raw);
+    if (isCnpjDvValid(cnpj)) {
+      valid.push(cnpj);
+      continue;
+    }
+
+    invalid.push(raw);
+  }
+
+  return { valid: unique(valid), invalid: unique(invalid) };
+}
+
+function identityContext(
+  input: RCVInputContextDTO | undefined
+): Pick<
+  RCVNormalizedInputContext,
+  'transport_type' | 'plates' | 'plates_invalid' | 'drivers' | 'drivers_invalid'
+> {
+  const plates = normalizePlateValues(input?.plates);
+  const drivers = normalizeDriverValues(input?.drivers);
+  return {
+    ...(input?.transport_type ? { transport_type: input.transport_type } : {}),
+    ...(plates.valid.length ? { plates: plates.valid } : {}),
+    ...(plates.invalid.length ? { plates_invalid: plates.invalid } : {}),
+    ...(drivers.valid.length ? { drivers: drivers.valid } : {}),
+    ...(drivers.invalid.length ? { drivers_invalid: drivers.invalid } : {})
+  };
+}
 
 function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -265,7 +361,11 @@ export class RCVMethodBService {
     config: RCVPolicyConfigVersion,
     acceptedAtIso: string
   ): RCVMethodBValidation {
+    const identities = identityContext(input);
     const raw = input?.boarding_datetime?.trim();
+
+    // Ordem técnica determinística: embarque → placa → motorista → prazo.
+    // Ela não estabelece prioridade securitária; apenas evita múltiplos retornos contraditórios.
     if (!raw) {
       return {
         ok: false,
@@ -274,9 +374,7 @@ export class RCVMethodBService {
           'RC-V Método B recusado: data e hora de embarque são obrigatórias e não há fallback para emissão/autorização.',
         context: {
           boarding_validation_error: 'MISSING',
-          ...(input?.transport_type ? { transport_type: input.transport_type } : {}),
-          ...(input?.plates ? { plates: input.plates } : {}),
-          ...(input?.drivers ? { drivers: input.drivers } : {})
+          ...identities
         }
       };
     }
@@ -291,9 +389,7 @@ export class RCVMethodBService {
         context: {
           boarding_input_raw: raw,
           boarding_validation_error: 'INVALID',
-          ...(input?.transport_type ? { transport_type: input.transport_type } : {}),
-          ...(input?.plates ? { plates: input.plates } : {}),
-          ...(input?.drivers ? { drivers: input.drivers } : {})
+          ...identities
         }
       };
     }
@@ -301,10 +397,28 @@ export class RCVMethodBService {
     const context: RCVNormalizedInputContext = {
       boarding,
       boarding_input_raw: raw,
-      ...(input?.transport_type ? { transport_type: input.transport_type } : {}),
-      ...(input?.plates ? { plates: input.plates } : {}),
-      ...(input?.drivers ? { drivers: input.drivers } : {})
+      ...identities
     };
+
+    if (config.exigir_placa && !context.plates?.length) {
+      return {
+        ok: false,
+        code: 'ERR-RCV-055-PLACA',
+        message:
+          'RC-V Método B recusado: ao menos uma placa nacional válida é obrigatória nesta apólice.',
+        context
+      };
+    }
+
+    if (config.exigir_motorista && !context.drivers?.length) {
+      return {
+        ok: false,
+        code: 'ERR-RCV-055-MOTORISTA',
+        message:
+          'RC-V Método B recusado: ao menos um CPF/CNPJ de motorista válido é obrigatório nesta apólice.',
+        context
+      };
+    }
 
     const acceptedMs = Date.parse(acceptedAtIso);
     if (!Number.isFinite(acceptedMs)) {
@@ -321,7 +435,6 @@ export class RCVMethodBService {
     let deadlineMs: number | undefined;
 
     if (rule.regra === 'antes') {
-      // Estrito: igualdade é REC (E-21).
       deadlineMs = boardingMs;
       if (acceptedMs >= boardingMs) {
         return {
