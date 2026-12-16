@@ -18,6 +18,7 @@ import internalRoutes from './routes/internal';
 import internalEcosystemRoutes from './routes/internalEcosystem';
 import insurerDispatchRoutes from './routes/insurerDispatch';
 import rcvInternalRoutes from './routes/rcvInternal';
+import contractRoutes from './routes/contracts';
 import connectorRoutes from './routes/connector';
 import tmsRoutes from './routes/tms';
 import whatsappIntegrationRoutes from './routes/whatsappIntegration';
@@ -46,6 +47,7 @@ app.get('/health', (req, res) => {
 });
 
 // Rotas da Aplicação
+app.use('/api/v1/contracts', contractRoutes);
 app.use('/api/v1/auth', portalIdentityRoutes);
 app.use('/api/v1/auth', authRoutes);
 // Antes de qualquer averbação, materializa migrações cujo início programado já chegou e cujo
