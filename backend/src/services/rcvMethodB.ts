@@ -99,7 +99,8 @@ function normalizeDriverValues(values: string[] | undefined): NormalizedValues {
 
     // CNPJ usa a utilidade oficial do projeto, inclusive formato alfanumérico 2026.
     const cnpj = normalizeCnpj(raw);
-    if (isCnpjDvValid(cnpj)) {
+    const repeatedCnpj = /^([0-9A-Z])\1{13}$/.test(cnpj);
+    if (!repeatedCnpj && isCnpjDvValid(cnpj)) {
       valid.push(cnpj);
       continue;
     }
