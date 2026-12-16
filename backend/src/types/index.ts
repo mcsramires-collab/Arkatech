@@ -871,6 +871,7 @@ export interface RCVPolicyConfigVersion {
 
 
 export type RCVTripStatus = 'ABERTA' | 'FECHADA' | 'SUBSTITUIDA';
+export type RCVTripReferenceSource = 'INFERRED_MIN_PRINCIPAL' | 'MDFE_BOARDING';
 export type RCVTripSource = 'INFERRED' | 'MDFE';
 export type RCVTripLinkStatus = 'VIGENTE' | 'SUBSTITUIDO' | 'DESVINCULADO';
 export type RCVRouteClass = 'municipal' | 'intraestadual' | 'interestadual';
@@ -881,6 +882,7 @@ export type RCVTripEventType =
   | 'DOCUMENT_LINKED'
   | 'DOCUMENT_LINKED_AFTER_CLOSE'
   | 'DOCUMENT_UNLINKED'
+  | 'TRIP_SUBSTITUTED'
   | 'MDFE_RECONCILIATION';
 
 /**
@@ -897,6 +899,12 @@ export interface RCVTrip {
   version: number;
   origin_uf: string;
   destination_uf: string;
+  /** Menor horário principal dos vínculos inferidos; MDF-e usará embarque quando o layout C-30 for fechado. */
+  reference_at?: string;
+  billing_competence?: string;
+  reference_source?: RCVTripReferenceSource;
+  manifest_averbacao_id?: string;
+  manifest_document_key?: string;
   config_version_id: string;
   config_version: number;
   first_acceptance_at: string;
@@ -948,6 +956,26 @@ export interface RCVTripEvent {
   averbacao_id?: string;
   config_version_id: string;
   details: Record<string, any>;
+}
+
+
+/**
+ * Fato fiscal persistente de referência MDF-e → CT-e/NF-e. Não possui estado "aguardando":
+ * a referência existe desde o aceite do manifesto e permanece para sempre, seja o documento
+ * referenciado recebido antes ou depois.
+ */
+export interface RCVMdfeReference {
+  id: string;
+  tenant_id: string;
+  policy_id: string;
+  mdfe_averbacao_id: string;
+  mdfe_trip_id: string;
+  mdfe_document_key: string;
+  referenced_document_type: 'CTE' | 'NFE';
+  referenced_document_key: string;
+  linked_averbacao_id?: string;
+  created_at: string;
+  linked_at?: string;
 }
 
 /**
