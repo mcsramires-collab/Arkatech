@@ -1,6 +1,6 @@
 {
   "contract": "arckatech-portals",
-  "version": "2026-12-16.5",
+  "version": "2026-12-16.6",
   "compatibility": "additive-only-within-v1",
   "generated_at": "2026-12-16",
   "enums": {
@@ -207,7 +207,8 @@
         "boarding_timestamp",
         "boarding_raw",
         "plates",
-        "drivers"
+        "drivers",
+        "transport_type"
       ]
     },
     "LiberationCode": {
@@ -315,7 +316,8 @@
         "plates",
         "drivers",
         "plates_invalid",
-        "drivers_invalid"
+        "drivers_invalid",
+        "transport_validation_error"
       ]
     },
     "RCVReplicationProvenance": {
