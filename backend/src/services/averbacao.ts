@@ -44,6 +44,7 @@ export interface AverbacaoResponseDTO {
   averbacao_id?: string;
   numero_averbacao?: string;
   protocolo_interno_averbacao?: string;
+  protocolo_seguradora?: string;
   valor_considerado_averbacao?: number;
   regras_internas_aplicadas?: string[];
   timestamp?: string;
@@ -312,6 +313,38 @@ export class AverbacaoService {
 
     if (!policy) return this.erro('ERR-4016');
 
+    // RF-RCV-039: mesma chave + mesma apólice 59 já ACEITA é idempotente.
+    // Esta checagem ocorre antes de gravar novo RawXML e antes de reavaliar regras atuais:
+    // o resultado já aceito é a fonte de verdade histórica para esta chave/apólice.
+    if (policy.ramo === 'RCV') {
+      const normalizedKey = normalizeAlphanumeric(parsedDoc.chaveDocumento);
+      if (normalizedKey) {
+        const existingAccepted = dbStore.averbacoes.find(
+          (averbacao) =>
+            averbacao.policy_id === policy!.id &&
+            averbacao.status === 'SUCESSO' &&
+            normalizeAlphanumeric(averbacao.chave_documento) === normalizedKey
+        );
+        if (existingAccepted) {
+          return {
+            status: 'sucesso',
+            codigo: existingAccepted.codigo_resposta,
+            mensagem: existingAccepted.mensagem_resposta,
+            averbacao_id: existingAccepted.id,
+            numero_averbacao: existingAccepted.numero_averbacao,
+            protocolo_interno_averbacao: existingAccepted.protocolo_interno_averbacao,
+            protocolo_seguradora: existingAccepted.protocolo_seguradora,
+            valor_considerado_averbacao: existingAccepted.valor_considerado_averbacao,
+            regras_internas_aplicadas: existingAccepted.regras_internas_aplicadas,
+            timestamp: existingAccepted.timestamp,
+            hash_validacao: dbStore.rawXmlStore.find(
+              (record) => record.id === existingAccepted.raw_xml_id
+            )?.hash_sha256
+          };
+        }
+      }
+    }
+
     const rawXmlRecord = RawDocumentService.get(dto.raw_xml_id) ?? RawDocumentService.store(contentToParse, tenant.id);
     const businessConfig = RuleEngineService.getBusinessConfig(policy);
     const filaGenericaHabilitada = businessConfig['regras:fila-aprovacao-recusas'] === true;
@@ -380,6 +413,8 @@ export class AverbacaoService {
       regrasAplicadas.push('Titularidade aceita via bypass (Regra B — rota/produto), sem CNPJ presente no documento.');
     }
 
+    // RCTR-C/RC-DC mantêm o contrato legado de duplicidade. RCV é tratado acima
+    // por RF-RCV-039 e nunca chega aqui quando já existe aceite para chave+apólice.
     const jaAverbado = dbStore.averbacoes.find(
       (averbacao) =>
         normalizeAlphanumeric(averbacao.chave_documento) === normalizeAlphanumeric(parsedDoc.chaveDocumento) &&
