@@ -922,7 +922,7 @@ export class RCVTripService {
           reference.referenced_document_key
         )
       }))
-      .filter((item): item is { reference: typeof references[number]; averbacao: Averbacao } =>
+      .filter((item): item is { reference: (typeof references)[number]; averbacao: Averbacao } =>
         Boolean(item.averbacao)
       );
 
@@ -998,8 +998,37 @@ export class RCVTripService {
       return { status: 'SKIPPED', reason: 'NOT_RCV_POLICY' };
     }
 
+    const config = this.currentConfig(policy.id);
+    if (!config) return { status: 'SKIPPED', reason: 'CONFIG_MISSING' };
+
+    const label = documentLabel(averbacao.tipo_documento);
+    if (!label) return { status: 'SKIPPED', reason: 'DOCUMENT_TYPE_UNSUPPORTED' };
+    if (!config.documentos_aceitos.includes(label)) {
+      return { status: 'SKIPPED', reason: 'DOCUMENT_NOT_CONFIGURED' };
+    }
+    const acceptedAt = acceptedAtOverride ?? averbacao.timestamp ?? averbacao.created_at;
+
+    if (averbacao.tipo_documento === 'MDFE') {
+      return this.reconcileMdfe(averbacao, config, acceptedAt);
+    }
+    if (config.modo !== 'automatico') {
+      // C-30: não inventar layout de data/hora de embarque, placa, motorista e transporte.
+      // A soberania MDF-e não elimina as validações individuais exigidas para uma nova
+      // averbação não-MDF-e no ramo 59.
+      return { status: 'SKIPPED', reason: 'METHOD_B_BLOCKED_C30' };
+    }
+
+    // RF-RCV-051: referências MDF-e persistem para sempre. Se o manifesto chegou antes,
+    // o documento aceito entra diretamente em todas as viagens que o referenciam e não
+    // cria uma viagem inferida intermediária.
+    const mdfeReferenced = this.linkDocumentToExistingMdfeReferences(averbacao, acceptedAt);
+    if (mdfeReferenced) return mdfeReferenced;
+
     const existing = dbStore.rcvTripDocumentLinks.find(
-      (item) => item.averbacao_id === averbacao.id && item.status === 'VIGENTE'
+      (item) =>
+        item.averbacao_id === averbacao.id &&
+        item.status === 'VIGENTE' &&
+        item.source === 'INFERRED'
     );
     if (existing) {
       return {
@@ -1009,24 +1038,6 @@ export class RCVTripService {
         trip: dbStore.rcvTrips.find((item) => item.id === existing.trip_id)
       };
     }
-
-    const config = this.currentConfig(policy.id);
-    if (!config) return { status: 'SKIPPED', reason: 'CONFIG_MISSING' };
-
-    const label = documentLabel(averbacao.tipo_documento);
-    if (!label) return { status: 'SKIPPED', reason: 'DOCUMENT_TYPE_UNSUPPORTED' };
-    if (!config.documentos_aceitos.includes(label)) {
-      return { status: 'SKIPPED', reason: 'DOCUMENT_NOT_CONFIGURED' };
-    }
-    if (averbacao.tipo_documento === 'MDFE') {
-      return { status: 'SKIPPED', reason: 'MDFE_DEFERRED' };
-    }
-    if (config.modo !== 'automatico') {
-      // C-30: não inventar layout de data/hora de embarque, placa, motorista e transporte.
-      return { status: 'SKIPPED', reason: 'METHOD_B_BLOCKED_C30' };
-    }
-
-    const acceptedAt = acceptedAtOverride ?? averbacao.timestamp ?? averbacao.created_at;
 
     // A configuração atual governa a aceitação da nova averbação e a criação de uma nova
     // viagem. Cada viagem já existente, porém, é avaliada com o snapshot que a criou
