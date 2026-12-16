@@ -25,6 +25,7 @@ export type RCVTripDecisionReason =
   | 'MDFE_RECONCILED'
   | 'MDFE_REFERENCES_LINKED'
   | 'METHOD_B_BLOCKED_C30'
+  | 'METHOD_B_BOARDING_MISSING'
   | 'PRIMARY_TIME_MISSING'
   | 'ROUTE_UF_MISSING'
   | 'RAW_DOCUMENT_MISSING';
@@ -58,6 +59,8 @@ interface ParsedTripDocument {
   acceptedAtMs: number;
   principalTimestamp: string;
   principalMs: number;
+  boardingTimestamp?: string;
+  boardingRaw?: string;
   referenceSource: RCVReferenceSource;
   routeClass: RCVRouteClass;
   originUf: string;
@@ -173,22 +176,25 @@ export class RCVTripService {
   } {
     const previous = trip.reference_at;
     const previousCompetence = trip.billing_competence;
-    const principalValues = finiteTimestampValues(
-      this.activeLinks(trip.id)
-        .filter((item) => item.source === 'INFERRED')
-        .map((item) => item.principal_timestamp)
+    const config = this.configById(trip.config_version_id);
+    const active = this.activeLinks(trip.id).filter((item) => item.source === 'INFERRED');
+    const referenceValues = finiteTimestampValues(
+      active.map((item) =>
+        config?.modo === 'embarque' ? item.boarding_timestamp : item.principal_timestamp
+      )
     );
-    if (!principalValues.length) {
+    if (!referenceValues.length) {
       trip.reference_at = undefined;
       trip.billing_competence = undefined;
       trip.reference_source = undefined;
       return { previous, current: undefined, competenceChanged: previousCompetence !== undefined };
     }
-    const current = new Date(Math.min(...principalValues)).toISOString();
+    const current = new Date(Math.min(...referenceValues)).toISOString();
     const competence = billingCompetenceSaoPaulo(current);
     trip.reference_at = current;
     trip.billing_competence = competence;
-    trip.reference_source = 'INFERRED_MIN_PRINCIPAL';
+    trip.reference_source =
+      config?.modo === 'embarque' ? 'INFERRED_MIN_BOARDING' : 'INFERRED_MIN_PRINCIPAL';
     return {
       previous,
       current,
@@ -256,8 +262,19 @@ export class RCVTripService {
     const authorization = finiteDate(parsed.dataAutorizacaoSefaz);
     let principal: { iso: string; ms: number } | undefined;
     let referenceSource: RCVReferenceSource;
+    let boardingTimestamp: string | undefined;
+    let boardingRaw: string | undefined;
 
-    if (config.referencia === 'sefaz') {
+    if (config.modo === 'embarque') {
+      const boarding = finiteDate(averbacao.rcv_context?.boarding?.instant_utc);
+      if (!boarding) {
+        return { status: 'SKIPPED', reason: 'METHOD_B_BOARDING_MISSING' };
+      }
+      principal = boarding;
+      referenceSource = 'EMBARQUE';
+      boardingTimestamp = boarding.iso;
+      boardingRaw = averbacao.rcv_context?.boarding?.raw;
+    } else if (config.referencia === 'sefaz') {
       if (authorization) {
         principal = authorization;
         referenceSource = 'AUTORIZACAO_SEFAZ';
@@ -288,6 +305,8 @@ export class RCVTripService {
       acceptedAtMs: accepted.ms,
       principalTimestamp: principal.iso,
       principalMs: principal.ms,
+      boardingTimestamp,
+      boardingRaw,
       referenceSource,
       routeClass: routeClass(originUf, destinationUf, originMunicipality, destinationMunicipality),
       originUf,
@@ -311,7 +330,9 @@ export class RCVTripService {
     ];
     const principalWindowSeconds = activeWindow(
       config,
-      config.janela_principal_segundos,
+      config.modo === 'embarque'
+        ? config.janela_embarque_segundos
+        : config.janela_principal_segundos,
       routeClasses
     );
     const principalValues = [
@@ -329,7 +350,7 @@ export class RCVTripService {
     let averbacaoAmplitudeSeconds: number | undefined;
     let averbacaoWindowSeconds: number | undefined;
 
-    if (eligible && config.adicional) {
+    if (eligible && config.modo === 'automatico' && config.adicional) {
       averbacaoWindowSeconds = activeWindow(
         config,
         config.janela_averbacao_segundos,
@@ -380,7 +401,12 @@ export class RCVTripService {
       // RF-RCV-018: a distância de averbação só existe como segundo desempate quando
       // a janela adicional está habilitada. Configurações históricas distintas não
       // podem fazer uma candidata "ganhar" um critério que a outra nem possui.
-      if (a.config.adicional && b.config.adicional) {
+      if (
+        a.config.modo === 'automatico' &&
+        b.config.modo === 'automatico' &&
+        a.config.adicional &&
+        b.config.adicional
+      ) {
         const acceptance = (a.averbacaoDistanceMs ?? Infinity) - (b.averbacaoDistanceMs ?? Infinity);
         if (acceptance !== 0) return acceptance;
       }
@@ -410,6 +436,8 @@ export class RCVTripService {
       source: 'INFERRED',
       accepted_at: acceptedAt,
       principal_timestamp: document.principalTimestamp,
+      ...(document.boardingTimestamp ? { boarding_timestamp: document.boardingTimestamp } : {}),
+      ...(document.boardingRaw ? { boarding_raw: document.boardingRaw } : {}),
       reference_source: document.referenceSource,
       route_class: document.routeClass,
       origin_uf: document.originUf,
@@ -446,7 +474,8 @@ export class RCVTripService {
       destination_uf: document.destinationUf,
       reference_at: document.principalTimestamp,
       billing_competence: billingCompetenceSaoPaulo(document.principalTimestamp),
-      reference_source: 'INFERRED_MIN_PRINCIPAL',
+      reference_source:
+        config.modo === 'embarque' ? 'INFERRED_MIN_BOARDING' : 'INFERRED_MIN_PRINCIPAL',
       config_version_id: config.id,
       config_version: config.version,
       first_acceptance_at: acceptedAt,
@@ -470,6 +499,8 @@ export class RCVTripService {
       details: {
         source: 'INFERRED',
         principal_timestamp: document.principalTimestamp,
+        boarding_timestamp: document.boardingTimestamp,
+        composition_basis: config.modo === 'embarque' ? 'EMBARQUE' : 'PRINCIPAL_METHOD_A',
         reference_source: document.referenceSource,
         route_class: document.routeClass,
         publication_due_at: publicationDue
@@ -694,6 +725,8 @@ export class RCVTripService {
     if (previous) {
       return {
         principal_timestamp: previous.principal_timestamp,
+        boarding_timestamp: previous.boarding_timestamp,
+        boarding_raw: previous.boarding_raw,
         reference_source: previous.reference_source,
         route_class: previous.route_class,
         origin_uf: previous.origin_uf,
@@ -702,19 +735,19 @@ export class RCVTripService {
         destination_municipality: previous.destination_municipality
       };
     }
-    if (tripConfig.modo === 'automatico') {
-      const parsed = this.parseTripDocument(averbacao, tripConfig, acceptedAt);
-      if (!('status' in parsed)) {
-        return {
-          principal_timestamp: parsed.principalTimestamp,
-          reference_source: parsed.referenceSource,
-          route_class: parsed.routeClass,
-          origin_uf: parsed.originUf,
-          destination_uf: parsed.destinationUf,
-          origin_municipality: parsed.originMunicipality,
-          destination_municipality: parsed.destinationMunicipality
-        };
-      }
+    const parsed = this.parseTripDocument(averbacao, tripConfig, acceptedAt);
+    if (!('status' in parsed)) {
+      return {
+        principal_timestamp: parsed.principalTimestamp,
+        ...(parsed.boardingTimestamp ? { boarding_timestamp: parsed.boardingTimestamp } : {}),
+        ...(parsed.boardingRaw ? { boarding_raw: parsed.boardingRaw } : {}),
+        reference_source: parsed.referenceSource,
+        route_class: parsed.routeClass,
+        origin_uf: parsed.originUf,
+        destination_uf: parsed.destinationUf,
+        origin_municipality: parsed.originMunicipality,
+        destination_municipality: parsed.destinationMunicipality
+      };
     }
 
     const raw = this.parseRawDocument(averbacao);
@@ -1017,13 +1050,6 @@ export class RCVTripService {
     if (averbacao.tipo_documento === 'MDFE') {
       return this.reconcileMdfe(averbacao, config, acceptedAt);
     }
-    if (config.modo !== 'automatico') {
-      // C-30: não inventar layout de data/hora de embarque, placa, motorista e transporte.
-      // A soberania MDF-e não elimina as validações individuais exigidas para uma nova
-      // averbação não-MDF-e no ramo 59.
-      return { status: 'SKIPPED', reason: 'METHOD_B_BLOCKED_C30' };
-    }
-
     // RF-RCV-051: referências MDF-e persistem para sempre. Se o manifesto chegou antes,
     // o documento aceito entra diretamente em todas as viagens que o referenciam e não
     // cria uma viagem inferida intermediária.
@@ -1066,7 +1092,7 @@ export class RCVTripService {
     const evaluations: CandidateEvaluation[] = [];
     for (const trip of candidates) {
       const tripConfig = this.configById(trip.config_version_id);
-      if (!tripConfig || tripConfig.modo !== 'automatico') continue;
+      if (!tripConfig) continue;
       const documentForTrip = this.parseTripDocument(averbacao, tripConfig, acceptedAt);
       if ('status' in documentForTrip) continue;
       evaluations.push(this.evaluateCandidate(trip, documentForTrip, tripConfig));
@@ -1114,7 +1140,10 @@ export class RCVTripService {
         averbacao_amplitude_seconds: chosen.averbacaoAmplitudeSeconds,
         averbacao_window_seconds: chosen.averbacaoWindowSeconds,
         principal_distance_ms: chosen.principalDistanceMs,
-        averbacao_distance_ms: appliedConfig.adicional ? chosen.averbacaoDistanceMs : undefined,
+        averbacao_distance_ms:
+          appliedConfig.modo === 'automatico' && appliedConfig.adicional
+            ? chosen.averbacaoDistanceMs
+            : undefined,
         route_classes: chosen.routeClasses,
         reference_source: appliedDocument.referenceSource,
         applied_trip_config_version: appliedConfig.version,
