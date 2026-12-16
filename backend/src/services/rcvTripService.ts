@@ -826,7 +826,9 @@ export class RCVTripService {
     if (!references.length) return null;
 
     const mdfeTrips = references
-      .map((reference) => dbStore.rcvTrips.find((trip) => trip.id === reference.mdfe_trip_id))
+      .map((reference) => dbStore.rcvTrips.find(
+        (trip) => trip.id === reference.mdfe_trip_id && trip.status !== 'CANCELADA'
+      ))
       .filter((trip): trip is RCVTrip => Boolean(trip));
 
     const triggerManifest = dbStore.averbacoes.find(
@@ -844,7 +846,9 @@ export class RCVTripService {
     const links: RCVTripDocumentLink[] = [];
     let created = 0;
     for (const reference of references) {
-      const trip = dbStore.rcvTrips.find((item) => item.id === reference.mdfe_trip_id);
+      const trip = dbStore.rcvTrips.find(
+        (item) => item.id === reference.mdfe_trip_id && item.status !== 'CANCELADA'
+      );
       if (!trip) continue;
       const result = this.ensureMdfeDocumentLink(trip, averbacao, at, previous);
       if (!result) continue;
@@ -1049,7 +1053,8 @@ export class RCVTripService {
       (trip) =>
         trip.policy_id === policy.id &&
         trip.source === 'INFERRED' &&
-        trip.status !== 'SUBSTITUIDA'
+        trip.status !== 'SUBSTITUIDA' &&
+        trip.status !== 'CANCELADA'
     );
 
     for (const trip of candidates) {
@@ -1121,6 +1126,184 @@ export class RCVTripService {
 
     dbStore.persist();
     return { status: 'LINKED', reason: 'LINKED', trip, link };
+  }
+
+  /**
+   * Aplica o reflexo de um cancelamento fiscal já validado no domínio RC-V.
+   * Não persiste sozinho: CancelamentoService grava averbação + viagem de forma conjunta.
+   */
+  static applyCancellation(
+    averbacaoId: string,
+    cancelledAt = new Date().toISOString()
+  ): {
+    affected_trips: number;
+    unlinked_documents: number;
+    cancelled_trips: number;
+  } {
+    const averbacao = dbStore.averbacoes.find((item) => item.id === averbacaoId);
+    if (!averbacao) {
+      return { affected_trips: 0, unlinked_documents: 0, cancelled_trips: 0 };
+    }
+    const policy = dbStore.policies.find((item) => item.id === averbacao.policy_id);
+    if (!policy || policy.ramo !== 'RCV') {
+      return { affected_trips: 0, unlinked_documents: 0, cancelled_trips: 0 };
+    }
+
+    let affectedTrips = 0;
+    let unlinkedDocuments = 0;
+    let cancelledTrips = 0;
+
+    if (averbacao.tipo_documento === 'MDFE') {
+      const trips = dbStore.rcvTrips.filter(
+        (trip) =>
+          trip.policy_id === averbacao.policy_id &&
+          trip.source === 'MDFE' &&
+          trip.manifest_averbacao_id === averbacao.id &&
+          trip.status !== 'CANCELADA'
+      );
+
+      for (const trip of trips) {
+        affectedTrips += 1;
+        const wasClosed = trip.status === 'FECHADA';
+        if (wasClosed) {
+          trip.version += 1;
+          trip.updated_after_close_count += 1;
+          trip.last_updated_after_close_at = cancelledAt;
+        }
+
+        const links = this.activeLinks(trip.id);
+        for (const link of links) {
+          link.status = 'DESVINCULADO';
+          link.unlinked_at = cancelledAt;
+          link.unlink_reason = `MDFE_CANCELLED:${averbacao.chave_documento}`;
+          unlinkedDocuments += 1;
+          this.appendEvent({
+            trip_id: trip.id,
+            tenant_id: trip.tenant_id,
+            policy_id: trip.policy_id,
+            event_type: 'DOCUMENT_UNLINKED',
+            trip_version: trip.version,
+            occurred_at: cancelledAt,
+            averbacao_id: link.averbacao_id,
+            config_version_id: trip.config_version_id,
+            details: {
+              link_id: link.id,
+              previous_status: 'VIGENTE',
+              new_status: 'DESVINCULADO',
+              cause: 'MDFE_CANCELLED',
+              mdfe_averbacao_id: averbacao.id,
+              mdfe_document_key: averbacao.chave_documento,
+              history_resurrected: false
+            }
+          });
+        }
+
+        trip.status = 'CANCELADA';
+        trip.updated_at = cancelledAt;
+        cancelledTrips += 1;
+        this.appendEvent({
+          trip_id: trip.id,
+          tenant_id: trip.tenant_id,
+          policy_id: trip.policy_id,
+          event_type: 'TRIP_CANCELLED',
+          trip_version: trip.version,
+          occurred_at: cancelledAt,
+          averbacao_id: averbacao.id,
+          config_version_id: trip.config_version_id,
+          details: {
+            cause: 'MDFE_CANCELLED',
+            manifest_document_key: averbacao.chave_documento,
+            unlinked_documents: links.length,
+            inferred_links_restored: 0
+          }
+        });
+      }
+
+      return {
+        affected_trips: affectedTrips,
+        unlinked_documents: unlinkedDocuments,
+        cancelled_trips: cancelledTrips
+      };
+    }
+
+    const activeLinks = dbStore.rcvTripDocumentLinks.filter(
+      (link) => link.averbacao_id === averbacao.id && link.status === 'VIGENTE'
+    );
+    const grouped = new Map<string, RCVTripDocumentLink[]>();
+    for (const link of activeLinks) {
+      const group = grouped.get(link.trip_id) ?? [];
+      group.push(link);
+      grouped.set(link.trip_id, group);
+    }
+
+    for (const [tripId, links] of grouped) {
+      const trip = dbStore.rcvTrips.find((item) => item.id === tripId);
+      if (!trip || trip.status === 'CANCELADA') continue;
+      affectedTrips += 1;
+      const wasClosed = trip.status === 'FECHADA';
+      if (wasClosed) {
+        trip.version += 1;
+        trip.updated_after_close_count += 1;
+        trip.last_updated_after_close_at = cancelledAt;
+      }
+
+      for (const link of links) {
+        link.status = 'DESVINCULADO';
+        link.unlinked_at = cancelledAt;
+        link.unlink_reason = `DOCUMENT_CANCELLED:${averbacao.chave_documento}`;
+        unlinkedDocuments += 1;
+        this.appendEvent({
+          trip_id: trip.id,
+          tenant_id: trip.tenant_id,
+          policy_id: trip.policy_id,
+          event_type: 'DOCUMENT_UNLINKED',
+          trip_version: trip.version,
+          occurred_at: cancelledAt,
+          averbacao_id: averbacao.id,
+          config_version_id: trip.config_version_id,
+          details: {
+            link_id: link.id,
+            previous_status: 'VIGENTE',
+            new_status: 'DESVINCULADO',
+            cause: 'DOCUMENT_CANCELLED',
+            document_key: averbacao.chave_documento,
+            trip_source: trip.source
+          }
+        });
+      }
+
+      if (trip.source === 'INFERRED') {
+        const referenceChange = this.recomputeInferredReference(trip);
+        const remaining = this.activeLinks(trip.id).filter((link) => link.source === 'INFERRED');
+        if (remaining.length === 0) {
+          trip.status = 'CANCELADA';
+          cancelledTrips += 1;
+          this.appendEvent({
+            trip_id: trip.id,
+            tenant_id: trip.tenant_id,
+            policy_id: trip.policy_id,
+            event_type: 'TRIP_CANCELLED',
+            trip_version: trip.version,
+            occurred_at: cancelledAt,
+            averbacao_id: averbacao.id,
+            config_version_id: trip.config_version_id,
+            details: {
+              cause: 'LAST_DOCUMENT_CANCELLED',
+              reference_at_before: referenceChange.previous,
+              reference_at_after: referenceChange.current
+            }
+          });
+        }
+      }
+
+      trip.updated_at = cancelledAt;
+    }
+
+    return {
+      affected_trips: affectedTrips,
+      unlinked_documents: unlinkedDocuments,
+      cancelled_trips: cancelledTrips
+    };
   }
 
   static refreshPublicationForPolicy(policyId: string, at: string): RCVTrip[] {
