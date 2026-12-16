@@ -21,6 +21,7 @@ import fiscalEventsRouter from './fiscalEvents';
 import { generateClientSecret, hashClientSecret } from '../utils/clientCredentials';
 import notificationsRouter from './notifications';
 import { tenantDashboardStats, validDashboardMonth } from '../services/tenantDashboardService';
+import { RCVTripReadService } from '../services/rcvTripReadService';
 
 const router = Router();
 router.use('/fiscal-documents', fiscalDocumentsRouter);
@@ -411,6 +412,57 @@ router.post(
     });
   }
 );
+
+// --- Viagens RC-V reais do próprio segurado ---
+router.get('/rcv-trips', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
+  const tenantId = req.tenant!.tenant_id;
+  const gate = checkActivated(tenantId);
+  if (!gate.ok) return res.status(gate.code ?? 400).json(gate.body);
+
+  const pageRaw = Number(req.query.page);
+  const pageSizeRaw = Number(req.query.page_size);
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0
+    ? Math.min(Math.floor(pageSizeRaw), 200)
+    : 20;
+
+  const items = RCVTripReadService.list({
+    tenant_id: tenantId,
+    policy_id: req.query.policy_id ? String(req.query.policy_id) : undefined,
+    status: req.query.status ? String(req.query.status).toUpperCase() : undefined,
+    source: req.query.source ? String(req.query.source).toUpperCase() : undefined,
+    competencia: req.query.competencia ? String(req.query.competencia) : undefined,
+    data_de: req.query.data_de ? String(req.query.data_de) : undefined,
+    data_ate: req.query.data_ate ? String(req.query.data_ate) : undefined
+  });
+
+  const totalItems = items.length;
+  const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize);
+  const startIndex = (page - 1) * pageSize;
+
+  return res.json({
+    status: 'sucesso',
+    viagens: items.slice(startIndex, startIndex + pageSize),
+    paginacao: {
+      pagina: page,
+      tamanho_pagina: pageSize,
+      total_itens: totalItems,
+      total_paginas: totalPages
+    }
+  });
+});
+
+router.get('/rcv-trips/:id', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
+  const tenantId = req.tenant!.tenant_id;
+  const gate = checkActivated(tenantId);
+  if (!gate.ok) return res.status(gate.code ?? 400).json(gate.body);
+
+  const detail = RCVTripReadService.detail(req.params.id, { tenant_id: tenantId });
+  if (!detail) {
+    return res.status(404).json({ status: 'erro', mensagem: 'Viagem RC-V não encontrada.' });
+  }
+  return res.json({ status: 'sucesso', ...detail });
+});
 
 // --- Histórico de Averbações do Próprio CNPJ (linguagem simples), com paginação e filtros ---
 router.get('/averbacoes', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
