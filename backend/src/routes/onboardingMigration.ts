@@ -1,6 +1,5 @@
 import { Router, Response } from 'express';
 import multer from 'multer';
-import { v4 as uuidv4 } from 'uuid';
 import { BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 import {
   MigrationRamoCode,
@@ -13,8 +12,6 @@ import {
   reconcileMigrationOnboardingForInsurer
 } from '../services/onboardingMigrationReconcile';
 import { dbStore } from '../services/dbStore';
-import type { Policy, RamoApolice } from '../types';
-import { seedPartnerHistory } from './adminPacote2109';
 
 const router = Router();
 const MAX_DOCUMENT_BYTES = 15 * 1024 * 1024;
@@ -203,189 +200,41 @@ router.post('/migration-requests/:id/review', (req: BackofficeAuthenticatedReque
 });
 
 /**
- * Cria/reutiliza as apólices de DESTINO de uma migração sem tocar nas apólices de origem.
- *
- * Este endpoint existe porque /insurer-clients detecta corretamente o conflito com a seguradora
- * atual e /assume-policy NÃO serve para migração programada: ele mudaria a seguradora da apólice
- * de origem antes da data efetiva. Aqui o tenant é resolvido pela própria solicitação (não é
- * exposto ao navegador) e o onboarding só é concluído após existir um destino ativo para todos
- * os ramos selecionados.
+ * Cria/reutiliza as apólices de DESTINO da migração sem tocar nas apólices de origem.
+ * O tenant é resolvido pela solicitação e nunca é aceito livremente do navegador.
  */
 router.post('/migration-requests/:id/target-policies', (req: BackofficeAuthenticatedRequest, res) => {
   try {
     const insurerId = insurerContext(req);
-    const request = onboardingMigrationService
-      .listRequests(insurerId)
-      .find((item) => item.id === req.params.id);
-
-    if (!request) {
-      throw new OnboardingMigrationError(
-        'MIGRATION_REQUEST_NOT_FOUND',
-        404,
-        'Solicitação de migração não encontrada.'
-      );
-    }
-    if (request.status !== 'PROGRAMADA') {
-      throw new OnboardingMigrationError(
-        'MIGRATION_NOT_PROGRAMMED',
-        409,
-        'Somente uma migração programada pode criar apólices de destino.'
-      );
-    }
-
     const rawPolicies = Array.isArray(req.body?.policies) ? req.body.policies : [];
-    const codeToRamo: Record<MigrationRamoCode, RamoApolice> = {
-      '54': 'RCTRC',
-      '55': 'RCDC',
-      '59': 'RCV'
-    };
-    const selectedRamos = request.selected_ramos.map((code) => codeToRamo[code]);
-
-    const normalized = rawPolicies.map((item: any) => ({
-      ramo: String(item?.ramo ?? '').toUpperCase() as RamoApolice,
-      numero_apolice: String(item?.numero_apolice ?? '').trim(),
-      broker_id: String(item?.broker_id ?? '').trim(),
-      co_broker_id: item?.co_broker_id ? String(item.co_broker_id) : undefined,
-      assessoria_id: item?.assessoria_id ? String(item.assessoria_id) : undefined,
-      vigencia_inicio: item?.vigencia_inicio ? String(item.vigencia_inicio) : undefined,
-      vigencia_fim: item?.vigencia_fim ? String(item.vigencia_fim) : undefined,
-      lmi:
-        item?.lmi === undefined || item?.lmi === null || item?.lmi === ''
-          ? undefined
-          : Number(item.lmi),
-      permitir_inativo_vencido: Boolean(item?.permitir_inativo_vencido),
-      aceita_averbacao_como_destinatario: Boolean(item?.aceita_averbacao_como_destinatario),
-      codigo_interno_seguradora: item?.codigo_interno_seguradora
-        ? String(item.codigo_interno_seguradora)
-        : undefined
-    }));
-
-    if (normalized.length !== selectedRamos.length) {
-      throw new OnboardingMigrationError(
-        'TARGET_POLICY_REQUIRED_FOR_EACH_BRANCH',
-        409,
-        'Informe exatamente uma apólice de destino para cada ramo selecionado na migração.'
-      );
-    }
-
-    for (const ramo of selectedRamos) {
-      const items = normalized.filter((item) => item.ramo === ramo);
-      if (items.length !== 1) {
-        throw new OnboardingMigrationError(
-          'TARGET_POLICY_REQUIRED_FOR_EACH_BRANCH',
-          409,
-          `Informe exatamente uma apólice de destino para o ramo ${ramo}.`
-        );
-      }
-    }
-    const invalidRamo = normalized.find((item) => !selectedRamos.includes(item.ramo));
-    if (invalidRamo) {
-      throw new OnboardingMigrationError(
-        'TARGET_POLICY_SCOPE_INVALID',
-        403,
-        `O ramo ${invalidRamo.ramo} não pertence a esta solicitação de migração.`
-      );
-    }
-
-    for (const item of normalized) {
-      if (!item.numero_apolice || !item.broker_id) {
-        throw new OnboardingMigrationError(
-          'TARGET_POLICY_FIELDS_REQUIRED',
-          400,
-          'numero_apolice e broker_id são obrigatórios em todas as apólices de destino.'
-        );
-      }
-      if (!dbStore.brokers.some((broker) => broker.id === item.broker_id)) {
-        throw new OnboardingMigrationError(
-          'TARGET_POLICY_BROKER_NOT_FOUND',
-          404,
-          'Corretora líder da apólice de destino não encontrada.'
-        );
-      }
-      if (item.lmi !== undefined && (!Number.isFinite(item.lmi) || item.lmi < 0)) {
-        throw new OnboardingMigrationError(
-          'TARGET_POLICY_LMI_INVALID',
-          400,
-          'LMI da apólice de destino deve ser um número maior ou igual a zero.'
-        );
-      }
-      if (
-        request.scheduled_start &&
-        item.vigencia_inicio &&
-        item.vigencia_inicio.slice(0, 10) < request.scheduled_start.slice(0, 10)
-      ) {
-        throw new OnboardingMigrationError(
-          'TARGET_POLICY_START_BEFORE_MIGRATION',
-          409,
-          'A vigência da apólice de destino não pode começar antes da data programada da migração.'
-        );
-      }
-    }
-
-    const targetPolicyIds: string[] = [];
-    const createdPolicies: Policy[] = [];
-    const reusedPolicies: Policy[] = [];
-
-    for (const item of normalized) {
-      const existing = dbStore.policies
-        .filter(
-          (policy) =>
-            policy.tenant_id === request.tenant_id &&
-            policy.insurer_id === insurerId &&
-            policy.ramo === item.ramo &&
-            policy.status === 'ATIVA'
-        )
-        .sort((a, b) => a.id.localeCompare(b.id))[0];
-
-      if (existing) {
-        targetPolicyIds.push(existing.id);
-        reusedPolicies.push(existing);
-        continue;
-      }
-
-      const now = new Date().toISOString();
-      const policy: Policy = {
-        id: `pol_${item.ramo.toLowerCase()}_${uuidv4()}`,
-        numero_apolice: item.numero_apolice,
-        ramo: item.ramo,
-        tenant_id: request.tenant_id,
-        insurer_id: insurerId,
-        broker_id: item.broker_id,
-        co_broker_id: item.co_broker_id,
-        assessoria_id: item.assessoria_id,
-        status: 'ATIVA',
-        permitir_inativo_vencido: item.permitir_inativo_vencido,
-        vigencia_inicio:
-          item.vigencia_inicio ||
-          (request.scheduled_start
-            ? `${request.scheduled_start.slice(0, 10)}T00:00:00.000-03:00`
-            : now),
-        vigencia_fim:
-          item.vigencia_fim ||
-          new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        lmi: item.lmi,
-        aceita_averbacao_como_destinatario: item.aceita_averbacao_como_destinatario,
-        codigo_interno_seguradora: item.codigo_interno_seguradora
-      };
-      dbStore.policies.push(policy);
-      seedPartnerHistory(policy);
-      targetPolicyIds.push(policy.id);
-      createdPolicies.push(policy);
-    }
-
-    dbStore.persist();
-    const completed = onboardingMigrationService.completeOnboarding(
-      request.id,
+    const result = onboardingMigrationService.createTargetPolicies(
+      req.params.id,
       insurerId,
-      targetPolicyIds
+      rawPolicies.map((item: any) => ({
+        ramo: String(item?.ramo ?? '').toUpperCase() as 'RCTRC' | 'RCDC' | 'RCV',
+        numero_apolice: String(item?.numero_apolice ?? '').trim(),
+        broker_id: String(item?.broker_id ?? '').trim(),
+        ...(item?.co_broker_id ? { co_broker_id: String(item.co_broker_id) } : {}),
+        ...(item?.assessoria_id ? { assessoria_id: String(item.assessoria_id) } : {}),
+        ...(item?.vigencia_inicio ? { vigencia_inicio: String(item.vigencia_inicio) } : {}),
+        ...(item?.vigencia_fim ? { vigencia_fim: String(item.vigencia_fim) } : {}),
+        ...(item?.lmi !== undefined && item?.lmi !== null && item?.lmi !== ''
+          ? { lmi: Number(item.lmi) }
+          : {}),
+        permitir_inativo_vencido: Boolean(item?.permitir_inativo_vencido),
+        aceita_averbacao_como_destinatario: Boolean(item?.aceita_averbacao_como_destinatario),
+        ...(item?.codigo_interno_seguradora
+          ? { codigo_interno_seguradora: String(item.codigo_interno_seguradora) }
+          : {})
+      }))
     );
 
-    return res.status(createdPolicies.length > 0 ? 201 : 200).json({
+    return res.status(result.created_policy_ids.length > 0 ? 201 : 200).json({
       status: 'sucesso',
-      migration_request: publicRequest(completed),
-      policies: targetPolicyIds.map((id) => dbStore.policies.find((policy) => policy.id === id)),
-      created_policy_ids: createdPolicies.map((policy) => policy.id),
-      reused_policy_ids: reusedPolicies.map((policy) => policy.id)
+      migration_request: publicRequest(result.request),
+      policies: result.policies,
+      created_policy_ids: result.created_policy_ids,
+      reused_policy_ids: result.reused_policy_ids
     });
   } catch (error) {
     return sendError(res, error);
