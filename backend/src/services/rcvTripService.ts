@@ -50,6 +50,8 @@ interface CandidateEvaluation {
   averbacaoWindowSeconds?: number;
   principalDistanceMs?: number;
   averbacaoDistanceMs?: number;
+  plateIntersection?: string[];
+  driverIntersection?: string[];
   routeClasses: RCVRouteClass[];
 }
 
@@ -61,6 +63,8 @@ interface ParsedTripDocument {
   principalMs: number;
   boardingTimestamp?: string;
   boardingRaw?: string;
+  plates: string[];
+  drivers: string[];
   referenceSource: RCVReferenceSource;
   routeClass: RCVRouteClass;
   originUf: string;
@@ -120,6 +124,14 @@ function activeWindow(
 function amplitudeSeconds(valuesMs: number[]): number {
   if (valuesMs.length <= 1) return 0;
   return (Math.max(...valuesMs) - Math.min(...valuesMs)) / 1000;
+}
+
+function intersectAll(values: string[][]): string[] {
+  if (!values.length) return [];
+  const first = new Set(values[0]);
+  return [...first].filter((value) =>
+    values.slice(1).every((items) => new Set(items).has(value))
+  );
 }
 
 function minDistanceMs(value: number, existing: number[]): number {
@@ -307,6 +319,8 @@ export class RCVTripService {
       principalMs: principal.ms,
       boardingTimestamp,
       boardingRaw,
+      plates: averbacao.rcv_context?.plates ?? [],
+      drivers: averbacao.rcv_context?.drivers ?? [],
       referenceSource,
       routeClass: routeClass(originUf, destinationUf, originMunicipality, destinationMunicipality),
       originUf,
@@ -349,6 +363,24 @@ export class RCVTripService {
 
     let averbacaoAmplitudeSeconds: number | undefined;
     let averbacaoWindowSeconds: number | undefined;
+    let plateIntersection: string[] | undefined;
+    let driverIntersection: string[] | undefined;
+
+    if (eligible && config.modo === 'embarque' && config.exigir_placa) {
+      plateIntersection = intersectAll([
+        ...links.map((item) => item.plates ?? []),
+        document.plates
+      ]);
+      eligible = plateIntersection.length > 0;
+    }
+
+    if (eligible && config.modo === 'embarque' && config.exigir_motorista) {
+      driverIntersection = intersectAll([
+        ...links.map((item) => item.drivers ?? []),
+        document.drivers
+      ]);
+      eligible = driverIntersection.length > 0;
+    }
 
     if (eligible && config.modo === 'automatico' && config.adicional) {
       averbacaoWindowSeconds = activeWindow(
@@ -384,6 +416,8 @@ export class RCVTripService {
       averbacaoDistanceMs: existingAcceptance.length
         ? minDistanceMs(document.acceptedAtMs, existingAcceptance)
         : Number.POSITIVE_INFINITY,
+      plateIntersection,
+      driverIntersection,
       routeClasses
     };
   }
@@ -438,6 +472,8 @@ export class RCVTripService {
       principal_timestamp: document.principalTimestamp,
       ...(document.boardingTimestamp ? { boarding_timestamp: document.boardingTimestamp } : {}),
       ...(document.boardingRaw ? { boarding_raw: document.boardingRaw } : {}),
+      ...(document.plates.length ? { plates: document.plates } : {}),
+      ...(document.drivers.length ? { drivers: document.drivers } : {}),
       reference_source: document.referenceSource,
       route_class: document.routeClass,
       origin_uf: document.originUf,
@@ -500,6 +536,8 @@ export class RCVTripService {
         source: 'INFERRED',
         principal_timestamp: document.principalTimestamp,
         boarding_timestamp: document.boardingTimestamp,
+        plates: document.plates,
+        drivers: document.drivers,
         composition_basis: config.modo === 'embarque' ? 'EMBARQUE' : 'PRINCIPAL_METHOD_A',
         reference_source: document.referenceSource,
         route_class: document.routeClass,
@@ -517,7 +555,9 @@ export class RCVTripService {
       config_version_id: config.id,
       details: {
         link_id: link.id,
-        decision: 'new_trip'
+        decision: 'new_trip',
+        plates: document.plates,
+        drivers: document.drivers
       }
     });
     return { trip, link };
@@ -727,6 +767,8 @@ export class RCVTripService {
         principal_timestamp: previous.principal_timestamp,
         boarding_timestamp: previous.boarding_timestamp,
         boarding_raw: previous.boarding_raw,
+        plates: previous.plates,
+        drivers: previous.drivers,
         reference_source: previous.reference_source,
         route_class: previous.route_class,
         origin_uf: previous.origin_uf,
@@ -741,6 +783,8 @@ export class RCVTripService {
         principal_timestamp: parsed.principalTimestamp,
         ...(parsed.boardingTimestamp ? { boarding_timestamp: parsed.boardingTimestamp } : {}),
         ...(parsed.boardingRaw ? { boarding_raw: parsed.boardingRaw } : {}),
+        ...(parsed.plates.length ? { plates: parsed.plates } : {}),
+        ...(parsed.drivers.length ? { drivers: parsed.drivers } : {}),
         reference_source: parsed.referenceSource,
         route_class: parsed.routeClass,
         origin_uf: parsed.originUf,
@@ -1143,6 +1187,14 @@ export class RCVTripService {
         averbacao_distance_ms:
           appliedConfig.modo === 'automatico' && appliedConfig.adicional
             ? chosen.averbacaoDistanceMs
+            : undefined,
+        plate_intersection:
+          appliedConfig.modo === 'embarque' && appliedConfig.exigir_placa
+            ? chosen.plateIntersection
+            : undefined,
+        driver_intersection:
+          appliedConfig.modo === 'embarque' && appliedConfig.exigir_motorista
+            ? chosen.driverIntersection
             : undefined,
         route_classes: chosen.routeClasses,
         reference_source: appliedDocument.referenceSource,
