@@ -632,6 +632,7 @@ export class AverbacaoService {
       protocolo_aceitacao_sefaz: parsedDoc.protocoloAceitacaoSefaz,
       raw_xml_id: rawXmlRecord.id,
       recovery_token: dto.recovery_token,
+      ...(dto.rcv_context ? { rcv_input_context: dto.rcv_context } : {}),
       ...(normalizedRcvContext ? { rcv_context: normalizedRcvContext } : {}),
       ambiente: tenant.ambiente,
       timestamp: timestampISO,
