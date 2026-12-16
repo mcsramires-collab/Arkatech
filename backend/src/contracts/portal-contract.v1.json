@@ -1,6 +1,6 @@
 {
   "contract": "arckatech-portals",
-  "version": "2026-12-16.4",
+  "version": "2026-12-16.5",
   "compatibility": "additive-only-within-v1",
   "generated_at": "2026-12-16",
   "enums": {
@@ -285,7 +285,15 @@
         "cnpj_tomador",
         "protocolo_aceitacao_sefaz",
         "recovery_token",
-        "rcv_context"
+        "rcv_context",
+        "rcv_input_context",
+        "replicated_from_averbacao_id",
+        "replicated_from_policy_id",
+        "replicated_from_ramo",
+        "replicated_from_protocolo_interno",
+        "replicated_at",
+        "replication_config_version_id",
+        "replication_config_version"
       ]
     },
     "RCVInputContextDTO": {
@@ -309,6 +317,18 @@
         "plates_invalid",
         "drivers_invalid"
       ]
+    },
+    "RCVReplicationProvenance": {
+      "required": [
+        "replicated_from_averbacao_id",
+        "replicated_from_policy_id",
+        "replicated_from_ramo",
+        "replicated_from_protocolo_interno",
+        "replicated_at",
+        "replication_config_version_id",
+        "replication_config_version"
+      ],
+      "optional": []
     }
   }
 }
