@@ -1,5 +1,5 @@
 import { dbStore } from './dbStore';
-import { Averbacao, RCVMdfeReference, RCVTrip, RCVTripDocumentLink, RCVTripEvent } from '../types';
+import { Averbacao, RCVPolicyConfigVersion, RCVTrip } from '../types';
 
 export interface RCVTripFilters {
   tenant_id?: string;
@@ -16,6 +16,33 @@ function validDate(value?: string): Date | undefined {
   if (!value) return undefined;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function publicConfig(config: RCVPolicyConfigVersion | undefined) {
+  if (!config) return null;
+  return {
+    id: config.id,
+    version: config.version,
+    schema_version: config.schema_version,
+    documentos_aceitos: config.documentos_aceitos,
+    transportes_aceitos: config.transportes_aceitos,
+    exigir_tag_transporte: config.exigir_tag_transporte,
+    replicacao_automatica: config.replicacao_automatica,
+    exigir_tag_rcv: config.exigir_tag_rcv,
+    modo: config.modo,
+    referencia: config.referencia,
+    adicional: config.adicional,
+    por_trajeto: config.por_trajeto,
+    exigir_placa: config.exigir_placa,
+    exigir_motorista: config.exigir_motorista,
+    janela_principal_segundos: config.janela_principal_segundos,
+    janela_averbacao_segundos: config.janela_averbacao_segundos,
+    janela_embarque_segundos: config.janela_embarque_segundos,
+    publicacao_segundos: config.publicacao_segundos,
+    prazo_mdfe: config.prazo_mdfe,
+    prazo_outros: config.prazo_outros,
+    created_at: config.created_at
+  };
 }
 
 function enrichTrip(trip: RCVTrip) {
@@ -77,12 +104,7 @@ export class RCVTripReadService {
   static detail(
     tripId: string,
     scope: { tenant_id?: string; insurer_id?: string } = {}
-  ): {
-    trip: ReturnType<typeof enrichTrip>;
-    documentos: Array<RCVTripDocumentLink & { averbacao_status?: string; numero_averbacao?: string; valor_carga?: number }>;
-    eventos: RCVTripEvent[];
-    referencias_mdfe: RCVMdfeReference[];
-  } | null {
+  ) {
     const trip = dbStore.rcvTrips.find((item) => item.id === tripId);
     if (!trip) return null;
     if (scope.tenant_id && trip.tenant_id !== scope.tenant_id) return null;
@@ -96,11 +118,35 @@ export class RCVTripReadService {
       .sort((a, b) => new Date(a.linked_at).getTime() - new Date(b.linked_at).getTime())
       .map((link) => {
         const averbacao = dbStore.averbacoes.find((item) => item.id === link.averbacao_id);
+        const currentTrips = dbStore.rcvTripDocumentLinks
+          .filter(
+            (candidate) =>
+              candidate.averbacao_id === link.averbacao_id &&
+              candidate.status === 'VIGENTE'
+          )
+          .map((candidate) => {
+            const currentTrip = dbStore.rcvTrips.find((item) => item.id === candidate.trip_id);
+            return currentTrip
+              ? {
+                  id: currentTrip.id,
+                  numero_viagem: currentTrip.numero_viagem,
+                  source: currentTrip.source,
+                  status: currentTrip.status
+                }
+              : null;
+          })
+          .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
         return {
           ...link,
           averbacao_status: averbacao?.status,
           numero_averbacao: averbacao?.numero_averbacao,
-          valor_carga: Number(averbacao?.valor_considerado_averbacao ?? averbacao?.valor_carga ?? 0)
+          protocolo_interno_averbacao: averbacao?.protocolo_interno_averbacao,
+          numero_documento: averbacao?.numero_documento,
+          timestamp_averbacao: averbacao?.timestamp,
+          cancelado_em: averbacao?.cancelado_em,
+          valor_carga: Number(averbacao?.valor_considerado_averbacao ?? averbacao?.valor_carga ?? 0),
+          viagens_atuais: currentTrips
         };
       });
 
@@ -112,11 +158,46 @@ export class RCVTripReadService {
       .filter((item) => item.mdfe_trip_id === trip.id)
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
 
+    const config = dbStore.rcvPolicyConfigVersions.find(
+      (item) => item.id === trip.config_version_id
+    );
+    const manifest = trip.manifest_averbacao_id
+      ? dbStore.averbacoes.find((item) => item.id === trip.manifest_averbacao_id)
+      : undefined;
+
     return {
       trip: enrichTrip(trip),
+      configuracao: publicConfig(config),
+      manifesto: manifest
+        ? {
+            averbacao_id: manifest.id,
+            status: manifest.status,
+            numero_averbacao: manifest.numero_averbacao,
+            numero_documento: manifest.numero_documento,
+            chave_documento: manifest.chave_documento,
+            protocolo_interno_averbacao: manifest.protocolo_interno_averbacao,
+            timestamp: manifest.timestamp,
+            cancelado_em: manifest.cancelado_em
+          }
+        : null,
       documentos,
       eventos,
-      referencias_mdfe: referencias
+      referencias_mdfe: referencias.map((reference) => {
+        const linked = reference.linked_averbacao_id
+          ? dbStore.averbacoes.find((item) => item.id === reference.linked_averbacao_id)
+          : undefined;
+        return {
+          ...reference,
+          documento_recebido: linked
+            ? {
+                averbacao_id: linked.id,
+                status: linked.status,
+                numero_documento: linked.numero_documento,
+                numero_averbacao: linked.numero_averbacao
+              }
+            : null
+        };
+      })
     };
   }
 }
