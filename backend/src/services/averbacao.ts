@@ -543,8 +543,18 @@ export class AverbacaoService {
           };
           const fmt = ResponseEngine.formatResponse(methodB.code, replacements);
           regrasAplicadas.push(
-            `RC-V Método B recusado: ${methodB.context.boarding_validation_error ?? 'INVALID'}.`
+            `RC-V Método B recusado: ${methodB.code}.`
           );
+          if (methodB.context.plates_invalid?.length) {
+            regrasAplicadas.push(
+              `RC-V Método B: placas inválidas auditadas: ${methodB.context.plates_invalid.join(', ')}.`
+            );
+          }
+          if (methodB.context.drivers_invalid?.length) {
+            regrasAplicadas.push(
+              `RC-V Método B: motoristas inválidos auditados: ${methodB.context.drivers_invalid.join(', ')}.`
+            );
+          }
           const registro = this.persistErro(
             tenant,
             policy,
@@ -562,6 +572,16 @@ export class AverbacaoService {
         regrasAplicadas.push(
           `RC-V Método B: embarque normalizado em ${methodB.context.boarding?.instant_utc} (${methodB.context.boarding?.interpretation}).`
         );
+        if (methodB.context.plates_invalid?.length) {
+          regrasAplicadas.push(
+            `RC-V Método B: placas inválidas ignoradas com auditoria: ${methodB.context.plates_invalid.join(', ')}.`
+          );
+        }
+        if (methodB.context.drivers_invalid?.length) {
+          regrasAplicadas.push(
+            `RC-V Método B: motoristas inválidos ignorados com auditoria: ${methodB.context.drivers_invalid.join(', ')}.`
+          );
+        }
       }
     }
 

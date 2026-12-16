@@ -727,6 +727,38 @@ class DBStore {
         orientacao_correcao:
           'Confira o horário de embarque e a regra de prazo configurada. Na regra “antes”, igualdade com o horário de embarque também é recusada.',
         updated_at: new Date().toISOString()
+      },
+      {
+        id: uuidv4(),
+        codigo: 'ERR-RCV-055-PLACA',
+        tipo: 'erro',
+        categoria: 'APOLICE',
+        texto_padrao:
+          'RC-V Método B: esta apólice exige ao menos uma placa nacional válida no contexto da averbação.',
+        texto_customizado:
+          'RC-V Método B: esta apólice exige ao menos uma placa nacional válida no contexto da averbação.',
+        placeholders: [],
+        explicacao_nao_tecnica:
+          'A configuração RC-V exige identificação do veículo e nenhuma placa válida foi informada.',
+        orientacao_correcao:
+          'Informe ao menos uma placa brasileira válida. Hífens e espaços são normalizados; valores adicionais inválidos são ignorados quando existe uma placa válida.',
+        updated_at: new Date().toISOString()
+      },
+      {
+        id: uuidv4(),
+        codigo: 'ERR-RCV-055-MOTORISTA',
+        tipo: 'erro',
+        categoria: 'APOLICE',
+        texto_padrao:
+          'RC-V Método B: esta apólice exige ao menos um CPF/CNPJ válido de motorista no contexto da averbação.',
+        texto_customizado:
+          'RC-V Método B: esta apólice exige ao menos um CPF/CNPJ válido de motorista no contexto da averbação.',
+        placeholders: [],
+        explicacao_nao_tecnica:
+          'A configuração RC-V exige identificação do motorista e nenhum CPF/CNPJ com dígito verificador válido foi informado.',
+        orientacao_correcao:
+          'Informe ao menos um CPF ou CNPJ válido do motorista. Pontuação e espaços são normalizados; valores adicionais inválidos são mantidos somente para auditoria.',
+        updated_at: new Date().toISOString()
       }
     ];
   }

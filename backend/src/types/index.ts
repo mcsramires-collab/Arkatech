@@ -862,8 +862,11 @@ export interface RCVNormalizedInputContext {
   boarding_input_raw?: string;
   boarding_validation_error?: 'MISSING' | 'INVALID' | 'DEADLINE_EXCEEDED';
   transport_type?: RCVTipoTransporte;
+  /** Valores válidos normalizados; inválidos adicionais ficam separados para auditoria. */
   plates?: string[];
+  plates_invalid?: string[];
   drivers?: string[];
+  drivers_invalid?: string[];
 }
 
 export interface RCVPrazoNormalizado {
@@ -990,6 +993,9 @@ export interface RCVTripDocumentLink {
   /** Método B preserva também o embarque explicitamente para relatório/auditoria. */
   boarding_timestamp?: string;
   boarding_raw?: string;
+  /** Identificadores válidos normalizados usados na composição Método B (RF-RCV-055). */
+  plates?: string[];
+  drivers?: string[];
   reference_source?: RCVReferenceSource;
   route_class?: RCVRouteClass;
   origin_uf?: string;
