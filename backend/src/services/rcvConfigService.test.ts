@@ -148,6 +148,22 @@ describe('RCVConfigService', () => {
     expect(RCVConfigService.captureFromBusinessSettings('policy-rcv', { foo: 'bar' })).toBeNull();
   });
 
+  it('rejeita configuração sem nenhum tipo de documento (RF-RCV-054)', () => {
+    const config = baseConfig();
+    config['rcv:documentos-aceitos'] = [];
+
+    expect(() => RCVConfigService.validateAndNormalize('policy-rcv', config))
+      .toThrow('pelo menos um tipo de documento');
+  });
+
+  it('rejeita configuração sem nenhum tipo de transporte (RF-RCV-054)', () => {
+    const config = baseConfig();
+    config['rcv:transporte-aceitos'] = [];
+
+    expect(() => RCVConfigService.validateAndNormalize('policy-rcv', config))
+      .toThrow('pelo menos um tipo de transporte');
+  });
+
   it('usa erro de validação específico para payload inválido', () => {
     expect(() => RCVConfigService.validateAndNormalize('policy-rcv', {
       ...baseConfig(),
