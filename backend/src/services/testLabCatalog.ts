@@ -1084,6 +1084,7 @@ const portalUiContractFlags: TestLabFlagDefinition[] = [
     ['regras:regrab-restringir', 'Restrição local da Regra B'],
     ['regras:averbacao-esporadica-limite', 'Averbação esporádica — limite'],
     ['regras:averbacao-esporadica-prazo', 'Averbação esporádica — prazo'],
+    ['rcv:composicao-v2', 'RC-V — composição versionada v2'],
     ['rcv:documentos-aceitos', 'RC-V — documentos aceitos'],
     ['rcv:exigir-placa-embarque', 'RC-V — exigir placa no embarque'],
     ['rcv:exigir-tag', 'RC-V — exigir TAG'],
