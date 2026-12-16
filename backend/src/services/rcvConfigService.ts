@@ -98,7 +98,19 @@ function normalizeWindow(value: unknown, field: string, required: boolean): RCVJ
   };
 }
 
-function normalizeDeadline(value: unknown, field: string): RCVPrazoNormalizado {
+function normalizeDeadline(value: unknown, field: string, active: boolean): RCVPrazoNormalizado {
+  // A UI só valida o prazo quando a seção é aplicável. Campos inativos podem carregar resíduos
+  // de versões anteriores do formulário e não devem impedir o salvamento da configuração atual.
+  if (!active) {
+    if (!isRecord(value)) return { regra: 'nunca' };
+    const regra = ['antes', 'dia', 'apos', 'nunca'].includes(String(value.regra))
+      ? value.regra as RCVPrazoRegra
+      : 'nunca';
+    if (regra !== 'apos') return { regra };
+    const dias = Number(value.dias);
+    return Number.isInteger(dias) && dias >= 1 ? { regra, dias } : { regra: 'nunca' };
+  }
+
   if (!isRecord(value)) throw new RCVConfigValidationError(`${field} deve ser informado.`);
   const regra = readEnum<RCVPrazoRegra>(value.regra, ['antes', 'dia', 'apos', 'nunca'], `${field}.regra`);
   if (regra !== 'apos') return { regra };
@@ -166,8 +178,16 @@ export class RCVConfigService {
     const embarque = normalizeWindow(source.embarque, 'rcv:composicao-v2.embarque', temNaoMdfe && modo === 'embarque');
     const publicacao = intervalSeconds(source.publicacao, 'rcv:composicao-v2.publicacao', temNaoMdfe);
 
-    const prazoMdfe = normalizeDeadline(source.prazoMdfe, 'rcv:composicao-v2.prazoMdfe');
-    const prazoOutros = normalizeDeadline(source.prazoOutros, 'rcv:composicao-v2.prazoOutros');
+    const prazoMdfe = normalizeDeadline(
+      source.prazoMdfe,
+      'rcv:composicao-v2.prazoMdfe',
+      documentos.includes('MDF-e')
+    );
+    const prazoOutros = normalizeDeadline(
+      source.prazoOutros,
+      'rcv:composicao-v2.prazoOutros',
+      temNaoMdfe && modo === 'embarque'
+    );
 
     if (!documentos.includes('MDF-e') && prazoMdfe.regra === 'apos') {
       // O campo pode continuar presente no payload por compatibilidade, mas não produz efeito.
