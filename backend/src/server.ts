@@ -17,6 +17,7 @@ import tenantIntegrityRoutes from './routes/tenantIntegrity';
 import internalRoutes from './routes/internal';
 import internalEcosystemRoutes from './routes/internalEcosystem';
 import insurerDispatchRoutes from './routes/insurerDispatch';
+import rcvInternalRoutes from './routes/rcvInternal';
 import connectorRoutes from './routes/connector';
 import tmsRoutes from './routes/tms';
 import whatsappIntegrationRoutes from './routes/whatsappIntegration';
@@ -75,6 +76,7 @@ app.use('/api/v1/broker', backofficeOrInternalKeyMiddleware, brokerRoutes);
 // O cadastro do ecossistema entra antes do router legado para concentrar seguradoras,
 // corretoras/co-corretoras e assessorias numa única superfície administrativa.
 app.use('/api/v1/internal/insurer-dispatches', internalApiKeyMiddleware, insurerDispatchRoutes);
+app.use('/api/v1/internal/rcv-trips', internalApiKeyMiddleware, rcvInternalRoutes);
 app.use('/api/v1/internal', internalApiKeyMiddleware, internalEcosystemRoutes, internalRoutes);
 // Regra de solicitação multi-seguradora do pacote de integridade intercepta apenas o POST
 // específico; o restante segue normalmente para o router completo do Portal do Segurado.

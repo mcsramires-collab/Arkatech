@@ -4,6 +4,7 @@ import path from 'path';
 import { dbStore } from './dbStore';
 import { NotificationService } from './notificationService';
 import { Averbacao, Policy, Tenant } from '../types';
+import { RCVTripService } from './rcvTripService';
 
 export type InsurerDispatchStatus =
   | 'PENDING'
@@ -373,6 +374,17 @@ export class InsurerDispatchService {
               averbacao.mensagem_resposta
             );
             dbStore.persist();
+
+            if (policy.ramo === 'RCV') {
+              try {
+                RCVTripService.confirmAcceptedAverbacao(averbacao.id, item.confirmed_at);
+              } catch (error) {
+                // O ACK externo já foi confirmado e não pode ser revertido por uma falha de
+                // enriquecimento RC-V. A inconsistência permanece visível nos logs/auditoria.
+                console.error('[rcv] Falha ao compor viagem após ACK da seguradora.', error);
+              }
+            }
+
             confirmed += 1;
             continue;
           }

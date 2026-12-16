@@ -12,6 +12,7 @@ import { efetivarInativacaoProgramadaSeNecessaria, sincronizarStatusCadastroSeNe
 import { validatePolicyDocumentDate } from './policyValidity';
 import { PolicyFinancialLimitsService } from './policyFinancialLimits';
 import { DocumentTitularityService } from './documentTitularity';
+import { RCVTripService } from './rcvTripService';
 
 export interface AverbacaoRequestDTO {
   tenant_id: string;
@@ -564,6 +565,21 @@ export class AverbacaoService {
     };
     dbStore.averbacoes.unshift(averbacaoRecord);
     dbStore.persist();
+
+    // Em teste/homologação não existe ACK externo obrigatório: o SUCESSO acima já é o aceite
+    // individual do ramo 59 e pode iniciar/compor a viagem. Em produção a composição acontece
+    // somente no InsurerDispatchService depois da confirmação real da seguradora.
+    if (
+      policy.ramo === 'RCV' &&
+      (tenant.ambiente !== 'producao' || parsedDoc.tpAmbSefaz === 2)
+    ) {
+      try {
+        RCVTripService.confirmAcceptedAverbacao(averbacaoRecord.id, timestampISO);
+      } catch (error) {
+        console.error('[rcv] Falha ao compor viagem após aceite RC-V em ambiente sem ACK externo.', error);
+      }
+    }
+
     return {
       status: hasWarningBypass ? 'aviso' : 'sucesso',
       codigo: resFormat.codigo,

@@ -161,6 +161,15 @@ export class RCVConfigService {
       TIPOS_TRANSPORTE,
       'rcv:transporte-aceitos'
     );
+    // RF-RCV-054 (decisão reconciliada em 04/11/2026): salvar exige ao menos um
+    // tipo de documento e um tipo de transporte. O backend é a última barreira,
+    // independentemente do que a versão atual do portal permita selecionar.
+    if (documentos.length === 0) {
+      throw new RCVConfigValidationError('RC-V exige pelo menos um tipo de documento aceito.');
+    }
+    if (transportes.length === 0) {
+      throw new RCVConfigValidationError('RC-V exige pelo menos um tipo de transporte aceito.');
+    }
     const modo = readEnum(source.modo, ['automatico', 'embarque'] as const, 'rcv:composicao-v2.modo');
     const referencia = readEnum(source.referencia, ['emissao', 'sefaz'] as const, 'rcv:composicao-v2.referencia');
     const adicional = readBoolean(source.adicional, 'rcv:composicao-v2.adicional');
