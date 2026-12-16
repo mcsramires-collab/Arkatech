@@ -180,6 +180,42 @@ describe('RCVTripService — método A', () => {
     });
   });
 
+  it('separa quando ultrapassa a janela por 1 ms', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({ windowMinutes: 40 }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00.000-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:40:00.001-03:00', acceptedAt: '2026-11-10T08:01:00-03:00' });
+
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+
+      expect(second.status).toBe('CREATED');
+      expect(second.trip?.id).not.toBe(first.trip?.id);
+    });
+  });
+
+  it('exige também a janela adicional de averbação quando configurada', async () => {
+    await dbStore.runTestLabEphemeral(async () => {
+      resetState(businessConfig({
+        windowMinutes: 60,
+        adicional: true,
+        averbacaoMinutes: 30,
+        publicationMinutes: 60
+      }));
+      const a = accepted({ id: 'A', emission: '2026-11-10T08:00:00-03:00', acceptedAt: '2026-11-10T08:00:00-03:00' });
+      const b = accepted({ id: 'B', emission: '2026-11-10T08:10:00-03:00', acceptedAt: '2026-11-10T08:30:00-03:00' });
+      const c = accepted({ id: 'C', emission: '2026-11-10T08:20:00-03:00', acceptedAt: '2026-11-10T08:30:00.001-03:00' });
+
+      const first = RCVTripService.confirmAcceptedAverbacao(a.id);
+      const second = RCVTripService.confirmAcceptedAverbacao(b.id);
+      const third = RCVTripService.confirmAcceptedAverbacao(c.id);
+
+      expect(second.trip?.id).toBe(first.trip?.id);
+      expect(third.status).toBe('CREATED');
+      expect(third.trip?.id).not.toBe(first.trip?.id);
+    });
+  });
+
   it('respeita direção da rota e cria outra viagem para UF incompatível', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       resetState(businessConfig({ windowMinutes: 120 }));
