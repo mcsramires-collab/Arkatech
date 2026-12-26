@@ -4,7 +4,7 @@ import {ApiClient} from '../services/api';
 const Session=createContext({changePassword:()=>{},token:'',email:'',enter:(_key:string,_email:string,_seconds:number)=>{},exit:()=>{}});
 export const useInternal=()=>useContext(Session);
 const resetCode=window.location.hash.match(/^#adm-reset=([a-f0-9]{64})$/)?.[1];
-if(resetCode)window.history.replaceState(null,'',window.location.pathname+window.location.search);
+const clearReset=()=>window.history.replaceState(null,'',window.location.pathname+window.location.search);
 
 export function InternalSession({children}:{children:React.ReactNode}){
   const [session,set]=useState({token:'',email:'',until:0});
@@ -20,7 +20,7 @@ export function InternalSession({children}:{children:React.ReactNode}){
     return ()=>window.clearTimeout(timer);
   },[session]);
   return <Session.Provider value={{...session,exit,changePassword:()=>setChange(true),enter:(token,email,seconds)=>set({token,email,until:Date.now()+1000*(seconds||28800)})}}>
-    {reset ? <div style={{padding:32}}><InternalLogin code={reset} close={()=>setReset(undefined)}/></div> :
+    {reset ? <div style={{padding:32}}><InternalLogin code={reset} close={()=>{clearReset();setReset(undefined)}}/></div> :
       change ? <div style={{padding:32}}><InternalLogin changing close={()=>setChange(false)}/></div> :
       children}
   </Session.Provider>;
@@ -50,6 +50,7 @@ export function InternalLogin({code,changing,close,lab}:{code?:string;changing?:
         const r=await ApiClient.internalPassword(code?{nova,code}:{email,senha,nova});
         if(r.status==='sucesso'){
           form.reset();modeSet('done');
+          if(code)clearReset();
           if(changing)session.exit();
         }
         msg(r.mensagem);return;
@@ -68,6 +69,7 @@ export function InternalLogin({code,changing,close,lab}:{code?:string;changing?:
     <h2>{titles[mode]}</h2>
     {mode==='login' && <p>Use a conta de ADM interno da Arckatech.</p>}
     {message && <p role="status">{message}</p>}
+    {mode==='forgot' && <small>Use o e-mail da conta interna. Após a solicitação, aguarde um minuto antes de tentar novamente.</small>
     {!code && mode!=='done' && <input required className="form-input" aria-label="E-mail interno" placeholder="E-mail interno" type="email" autoComplete="username" readOnly={changing} value={email} onChange={e=>setEmail(e.target.value)}/>}
     {['login','change'].includes(mode) && <input required className="form-input" aria-label="Senha" placeholder={password?'Senha atual ou temporária':'Senha'} name="senha" type="password" autoComplete="current-password"/>}
     {password && <>

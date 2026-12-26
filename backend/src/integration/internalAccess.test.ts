@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import {randomBytes} from 'crypto';
 import type {AddressInfo} from 'net';
 import app from '../server';
@@ -67,6 +68,89 @@ test('ADM inicial, senha temporária, troca e recuperação de uso único',async
     }finally{
       server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
       send.mockRestore();process.env=saved;
+    }
+  });
+},30000);
+
+test('Recuperação administrativa via ambiente: permite redefinir uma vez, sem conceder ADM a agente',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const saved=process.env;
+    const email='recover@example.test';
+    const secret=()=>randomBytes(20).toString('hex');
+    const initial=secret(),next=secret(),other=secret();
+    process.env={...saved,ARCKATECH_ADMIN_EMAIL:email,ARCKATECH_ADMIN_PASSWORD:initial};
+    delete process.env.ARCKATECH_ADMIN_RECOVERY_ID;
+    db.internalUsers=[];
+    try{
+      bootstrapAdmin();
+      const admin=db.internalUsers[0];
+      const original=admin.password_hash;
+      const version=admin.credential_version;
+      process.env.ARCKATECH_ADMIN_PASSWORD=next;
+      bootstrapAdmin();
+      expect(admin.password_hash).toBe(original);
+      process.env.ARCKATECH_ADMIN_RECOVERY_ID='test-recovery-01';
+      admin.password_reset={digest:'old',expires:Date.now()+100000,requested:Date.now()};
+      bootstrapAdmin();
+      expect(admin.password_hash).not.toBe(original);
+      expect(admin.credential_version).not.toBe(version);
+      expect(admin.password_reset).toBeUndefined();
+      expect(await bcrypt.compare(next,admin.password_hash)).toBe(true);
+      const resetHash=admin.password_hash;
+      process.env.ARCKATECH_ADMIN_PASSWORD=other;
+      bootstrapAdmin();
+      expect(admin.password_hash).toBe(resetHash);
+      // Um novo deploy com o mesmo identificador não desfaz uma troca pessoal.
+      admin.password_hash=await bcrypt.hash(other,4);
+      const personalHash=admin.password_hash;
+      bootstrapAdmin();
+      expect(admin.password_hash).toBe(personalHash);
+      db.internalUsers.push({...admin,id:'agent',email:'agent@example.test',role:'AGENTE'});
+      process.env.ARCKATECH_ADMIN_EMAIL='agent@example.test';
+      process.env.ARCKATECH_ADMIN_RECOVERY_ID='test-recovery-02';
+      bootstrapAdmin();
+      expect(db.internalUsers[1].role).toBe('AGENTE');
+      expect(db.internalUsers[1].password_hash).toBe(personalHash);
+    }finally{process.env=saved}
+  });
+},30000);
+
+test('Recuperação por e-mail não mantém token de envio recusado e registra o resultado sem credenciais',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const saved=process.env;
+    const email='reset@example.test';
+    process.env={...saved,ARCKATECH_ADMIN_EMAIL:email,ARCKATECH_ADMIN_PASSWORD:randomBytes(20).toString('hex'),
+      RESEND_API_KEY:'mock-key',INTERNAL_PANEL_URL:'https://example.test'};
+    delete process.env.ARCKATECH_ADMIN_RECOVERY_ID;
+    db.internalUsers=[];
+    const send=jest.spyOn(mail,'sendInternalReset').mockResolvedValue({enviado:false,motivo:'simulado'});
+    const warn=jest.spyOn(console,'warn').mockImplementation(()=>{});
+    const server=app.listen(0,'127.0.0.1');
+    try{
+      await new Promise<void>(resolve=>server.once('listening',resolve));
+      const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/v1/auth/internal/forgot';
+      const call=(email:string)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+      const absent=await (await call(email)).json();
+      expect(send).not.toHaveBeenCalled();
+      bootstrapAdmin();
+      const failed=await (await call(email)).json();
+      expect(failed).toEqual(absent);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(db.internalUsers[0].password_reset).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('não aceito'));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(email);
+      await call(email);
+      expect(send).toHaveBeenCalledTimes(1);
+      db.internalUsers[0].password_reset_requested_at=Date.now()-61000;
+      send.mockResolvedValue({enviado:true});
+      await call(email);
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(db.internalUsers[0].password_reset).toBeDefined();
+      delete process.env.RESEND_API_KEY;
+      expect((await call(email)).status).toBe(503);
+    }finally{
+      server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));
+      send.mockRestore();warn.mockRestore();process.env=saved;
     }
   });
 },30000);

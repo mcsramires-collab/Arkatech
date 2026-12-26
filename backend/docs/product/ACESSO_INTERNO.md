@@ -23,3 +23,19 @@
 - Em **Visão Empresa (ADM) → Usuários Internos ARCKATECH**, informe nome, e-mail e papel. Clique em **Criar Usuário**. A senha aparece uma vez. Entregue-a ao titular por meio seguro. Ela expira em 24 horas. No primeiro acesso, informe a senha temporária e defina outra. Somente ADM pode aprovar números.
 - Use **Alterar senha** na lateral para trocar a senha atual. Para recuperar, use **Esqueci minha senha** no login. O último link é de uso único, expira em 15 minutos e funciona apenas no painel configurado. Uma nova senha invalida as sessões anteriores.
 - O primeiro acesso por variáveis funciona sem Resend. Teste a entrega do e-mail antes de depender da recuperação. Se já existir um ADM com senha configurada, use a recuperação no e-mail dessa conta.
+
+## Se o login falhar após o deploy
+
+Filtre os logs por **[ADM]**. A configuração informa separadamente se o e-mail ou a senha estão ausentes ou não atendem aos limites, sem registrar os valores. Use um endereço de e-mail completo e uma senha de 12 caracteres úteis ou mais (até 72 bytes). Salve antes do Deploy.
+
+Se já houver um ADM ativo configurado e você quiser redefinir o acesso sem depender de e-mail, configure no **backend**:
+
+```env
+ARCKATECH_ADMIN_EMAIL=SEU_EMAIL_COMPLETO
+ARCKATECH_ADMIN_PASSWORD=SUA_NOVA_SENHA
+ARCKATECH_ADMIN_RECOVERY_ID=recuperacao-01
+```
+
+Escolha um novo identificador a cada operação (8 a 80 letras, números, hífen ou sublinhado). Ele não é uma senha. A operação agrega ou atualiza o ADM do e-mail indicado, aproveitando o cadastro inicial fictício quando aplicável. Recusa e-mails de agentes, contas inativas e duplicadas. O identificador é registrado na conta para impedir a repetição da mesma redefinição em novos deploys. As sessões anteriores da conta redefinida e links antigos são invalidados. Confira a persistência do volume, valide o login e remova as três variáveis, salve e publique novamente.
+
+Se a recuperação por e-mail não chegar, filtre por [ADM] e [portalIdentityEmail]. Sem conta ativa com senha válida, não haverá envio. Se o provedor recusar o envio, confira o código HTTP no log, a chave e o remetente verificado no Resend. A resposta pública é neutra para não revelar quem tem conta. Após a aceitação do provedor, a entrega real ainda depende do serviço de e-mail e da caixa de destino; verifique spam e o painel do Resend. Em caso de falha, aguarde um minuto antes de repetir.

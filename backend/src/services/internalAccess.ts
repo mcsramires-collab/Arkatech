@@ -15,29 +15,58 @@ const active=(email:string)=>db.internalUsers.find(u=>u.status==='ATIVO' && emai
 export function bootstrapAdmin(){
   const email=emailOf(process.env.ARCKATECH_ADMIN_EMAIL);
   const password=process.env.ARCKATECH_ADMIN_PASSWORD;
-  if(!email && !password)return;
-  if(!validEmail(email)||!passwordOK(password)){
-    console.warn('[ADM] Configuração inicial incompleta. Verifique e-mail e senha de 12 caracteres ou mais (até 72 bytes).');
+  const recoveryId=(process.env.ARCKATECH_ADMIN_RECOVERY_ID||'').trim();
+  if(!email && !password && !recoveryId){
+    console.info('[ADM] Inicialização por variáveis desativada. Contas cadastradas preservadas.');
     return;
   }
-  if(db.internalUsers.some(u=>u.role==='ADM' && configured(u))){
-    console.info('[ADM] Já existe administrador configurado. Credenciais preservadas.');
+  const errors:string[]=[];
+  if(!email)errors.push('ARCKATECH_ADMIN_EMAIL ausente');
+  else if(!validEmail(email))errors.push('ARCKATECH_ADMIN_EMAIL não é um e-mail completo');
+  if(!password)errors.push('ARCKATECH_ADMIN_PASSWORD ausente');
+  else if(password.trim().length<12)errors.push('ARCKATECH_ADMIN_PASSWORD precisa ter ao menos 12 caracteres úteis');
+  else if(Buffer.byteLength(password)>72)errors.push('ARCKATECH_ADMIN_PASSWORD excede 72 bytes');
+  if(recoveryId && !/^[a-zA-Z0-9_-]{8,80}$/.test(recoveryId))errors.push('ARCKATECH_ADMIN_RECOVERY_ID inválido (8 a 80 letras, números, hífen ou sublinhado)');
+  if(errors.length || !passwordOK(password)){
+    console.warn('[ADM] Configuração rejeitada: '+errors.join('; ')+'. Nenhuma conta alterada.');
+    return;
+  }
+  const matches=db.internalUsers.filter(u=>emailOf(u.email)===email);
+  if(matches.length>1){
+    console.warn('[ADM] E-mail com cadastros duplicados. Nenhuma conta alterada.');
+    return;
+  }
+  const exact=matches[0];
+  const recoveryDigest=recoveryId?digest(recoveryId):undefined;
+  if(exact && (exact.role!=='ADM' || exact.status!=='ATIVO')){
+    console.warn('[ADM] O e-mail configurado não pertence a um ADM ativo. Nenhuma conta alterada.');
+    return;
+  }
+  if(recoveryDigest && exact?.admin_recovery_ids?.includes(recoveryDigest)){
+    console.info('[ADM] Redefinição por ambiente já aplicada. Credenciais preservadas.');
+    return;
+  }
+  if(!recoveryDigest && db.internalUsers.some(u=>u.role==='ADM' && u.status==='ATIVO' && configured(u))){
+    console.info(exact && configured(exact)?'[ADM] ADM configurado anteriormente. Use a senha atual ou ARCKATECH_ADMIN_RECOVERY_ID para redefinir.':
+      '[ADM] Outro administrador ativo já possui senha. Use a conta existente ou ARCKATECH_ADMIN_RECOVERY_ID para recuperar o acesso.');
     return;
   }
   const seed=db.internalUsers.find(u=>u.role==='ADM' && u.status==='ATIVO' &&
-    u.email==='admin@arckatech.com.br' && u.password_hash.startsWith('hash_'));
-  if(db.internalUsers.some(u=>u!==seed && emailOf(u.email)===email)){
-    console.warn('[ADM] E-mail já cadastrado. Nenhuma conta alterada.');
-    return;
-  }
-  const admin:InternalUser=seed||{id:randomUUID(),nome:'Admin ARCKATECH',email,role:'ADM',status:'ATIVO',
+    u.email==='admin@arckatech.com.br' && !configured(u));
+  const existing=exact||seed;
+  const admin:InternalUser=existing||{id:randomUUID(),nome:'Admin ARCKATECH',email,role:'ADM',status:'ATIVO',
     created_at:new Date().toISOString(),password_hash:''};
   admin.email=email;
   admin.password_hash=bcrypt.hashSync(password,12);
   admin.credential_version=randomUUID();
-  if(!seed)db.internalUsers.push(admin);
+  delete admin.temporary_until;
+  delete admin.password_reset;
+  delete admin.password_reset_requested_at;
+  if(recoveryDigest)admin.admin_recovery_ids=[...(admin.admin_recovery_ids||[]),recoveryDigest];
+  if(!existing)db.internalUsers.push(admin);
   db.persist();
-  console.info('[ADM] Administrador inicial configurado. Confira o acesso e a persistência antes de retirar as variáveis.');
+  console.info(recoveryDigest?'[ADM] Redefinição por ambiente aplicada. Valide o login e remova as três variáveis de recuperação.':
+    '[ADM] Administrador inicial configurado. Confira o acesso e a persistência antes de retirar as variáveis.');
 }
 
 export function internalSessionValid(actor:{actor_type:string;user_id:string;credential_version?:string;role:string}){
@@ -48,22 +77,47 @@ export function internalSessionValid(actor:{actor_type:string;user_id:string;cre
 }
 
 export const internalAccess=Router();
-const generic='Se a conta estiver ativa e apta à recuperação, enviaremos um link válido por 15 minutos.';
-internalAccess.post('/internal/forgot', (req,res)=>{
+// A resposta pública não confirma a existência de um usuário nem a entrega.
+const generic='Solicitação recebida. Se houver uma conta ativa, o link será enviado quando o serviço de e-mail estiver disponível. Confira spam/lixo eletrônico. Se não chegar, peça ao responsável pelo painel para verificar os logs [ADM].';
+internalAccess.post('/internal/forgot', async (req,res)=>{
+  res.set('Cache-Control','no-store');
   const email=emailOf(req.body?.email);
   const base=process.env.INTERNAL_PANEL_URL;
   let origin='';
   try{const parsed=new URL(base||''); if(parsed.protocol==='https:')origin=parsed.origin}catch{}
-  if(!origin || !process.env.RESEND_API_KEY){
-    return res.status(503).json({status:'erro',mensagem:'Recuperação por e-mail indisponível. Verifique INTERNAL_PANEL_URL e Resend no backend.'});
+  const missing:string[]=[];
+  if(!origin)missing.push('INTERNAL_PANEL_URL (HTTPS)');
+  if(!process.env.RESEND_API_KEY?.trim())missing.push('RESEND_API_KEY');
+  if(missing.length){
+    console.warn('[ADM] Recuperação indisponível: '+missing.join(', '));
+    return res.status(503).json({status:'erro',mensagem:'Recuperação por e-mail indisponível. Verifique '+missing.join(' e ')+' no backend.'});
   }
   const user=active(email);
   const now=Date.now();
-  if(user && (!user.password_reset || now-user.password_reset.requested>=60000)){
-    const code=randomBytes(32).toString('hex');
-    user.password_reset={digest:digest(code),expires:now+900000,requested:now};
-    db.persist();
-    void sendInternalReset(email,origin+'/#adm-reset='+code).catch(()=>console.warn('[ADM] Falha de envio.'));
+  if(!user){
+    console.warn('[ADM] Recuperação solicitada sem conta interna ativa com senha válida.');
+    return res.json({status:'sucesso',mensagem:generic});
+  }
+  if(now-(user.password_reset_requested_at||user.password_reset?.requested||0)<60000){
+    console.info('[ADM] Recuperação já solicitada. Aguarde 60 segundos.');
+    return res.json({status:'sucesso',mensagem:generic});
+  }
+  const code=randomBytes(32).toString('hex');
+  const request={digest:digest(code),expires:now+900000,requested:now};
+  user.password_reset_requested_at=now;
+  user.password_reset=request;
+  db.persist();
+  try{
+    const outcome=await sendInternalReset(user.email,origin+'/#adm-reset='+code);
+    if(outcome.enviado){
+      console.info('[ADM] Provedor aceitou e-mail de recuperação. Confira a entrega no Resend.');
+    }else{
+      console.warn('[ADM] E-mail de recuperação não aceito pelo provedor. Consulte os logs de envio.');
+      if(user.password_reset?.digest===request.digest){delete user.password_reset;db.persist()}
+    }
+  }catch{
+    console.warn('[ADM] Falha de envio da recuperação.');
+    if(user.password_reset?.digest===request.digest){delete user.password_reset;db.persist()}
   }
   return res.json({status:'sucesso',mensagem:generic});
 });
