@@ -48,3 +48,38 @@ channelRouter.post('/channel-controls/:tenant',backofficeAuthMiddleware,(req:Bac
   }
   return res.json({channels:channels.map(key=>({key,blocked:!!mine(key),enabled:allowed(tenant,key)}))});
 });
+
+// A chave compartilhada do proxy não identifica o operador. Exigir sessão pessoal.
+channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (req:BackofficeAuthenticatedRequest,res)=>{
+  res.set('Cache-Control','no-store');
+  const actor=req.backoffice;
+  if(actor?.actor_type!=='INTERNAL_USER' || actor.role!=='ADM' ||
+    !db.internalUsers.some(u=>u.id===actor.user_id && u.status==='ATIVO' && u.role==='ADM')){
+    return res.status(403).json({status:'erro',mensagem:'Acesso restrito a administradores internos da Arckatech.'});
+  }
+  if((process.env.TELEGRAM_ENV||'teste')!=='teste'){
+    return res.status(403).json({status:'erro',mensagem:'Aprovação disponível somente com o Telegram em teste.'});
+  }
+  const {action,id,tenant,cnpj}=req.body||{};
+  if(action!=='list' && action!=='approve')return res.status(400).json({status:'erro',mensagem:'Ação inválida.'});
+  const companies=new Map(db.tenants.filter(t=>t.ambiente==='teste' && t.role==='TRANSPORTADOR' &&
+    t.conta_ativada && t.status==='ATIVO').map(t=>[t.id,t]));
+  const pending=db.botContacts.filter(c=>c.status==='PENDENTE' && c.chat && companies.has(c.tenant));
+  if(action==='approve'){
+    const contact=pending.find(c=>c.id===id && c.tenant===tenant);
+    const company=companies.get(tenant);
+    if(!contact || !company || company.cnpj!==cnpj || !allowed(company.id,'TELEGRAM')){
+      return res.status(409).json({status:'erro',mensagem:'Pedido indisponível, alterado ou bloqueado. Atualize a lista.'});
+    }
+    contact.status='ATIVO';
+    contact.updated=new Date().toISOString();
+    contact.by=actor.user_id;
+    contact.notify=true;
+    db.persist();
+  }
+  const contacts=pending.filter(c=>c.status==='PENDENTE').map(({id,tenant,name,phone,updated})=>{
+    const t=companies.get(tenant)!;
+    return {id,tenant,name,phone,updated,company:t.razao_social,cnpj:t.cnpj,enabled:allowed(tenant,'TELEGRAM')};
+  }).sort((a,b)=>b.updated.localeCompare(a.updated));
+  return res.json({status:'sucesso',contacts});
+});

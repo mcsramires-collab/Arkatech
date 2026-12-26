@@ -1,3 +1,4 @@
+import { TestLabPhones } from './TestLabPhones';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -376,6 +377,8 @@ export function TestLabCatalog() {
   }
 
   const navigation = <TestLabV2Navigation active={activeTab} onChange={setActiveTab} />;
+
+  if (activeTab === 'phones') return <>{navigation}<TestLabPhones /></>;
 
   if (activeTab === 'overview') {
     return (
