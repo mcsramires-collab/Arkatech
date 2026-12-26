@@ -1,3 +1,4 @@
+import { internalSessionValid } from '../services/internalAccess';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { ResponseEngine } from '../services/responseEngine';
@@ -135,7 +136,7 @@ export function backofficeAuthMiddleware(
 
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as any;
-    if (!decoded.actor_type) {
+    if (!decoded.actor_type || !internalSessionValid(decoded)) {
       // Token válido, mas não foi emitido por /auth/backoffice-login (ex: token de /auth/token
       // ou /auth/portal-login usado no lugar errado) — trata como inválido para este contexto.
       throw new Error('token sem actor_type — não é um token de backoffice');

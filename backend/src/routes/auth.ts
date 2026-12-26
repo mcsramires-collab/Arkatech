@@ -383,11 +383,20 @@ router.post('/backoffice-login', async (req: Request, res: Response) => {
     (u) => u.email.trim().toLowerCase() === emailNormalizado && u.status === 'ATIVO'
   );
   if (internalCandidato) {
-    if (!(await bcrypt.compare(senha, internalCandidato.password_hash))) {
+    const hash=internalCandidato.password_hash;
+    if (typeof senha!=='string' || !(await bcrypt.compare(senha,hash)) ||
+        internalCandidato.password_hash!==hash || internalCandidato.status!=='ATIVO' ||
+        !dbStore.internalUsers.includes(internalCandidato) || internalCandidato.email.trim().toLowerCase()!==emailNormalizado) {
       return credenciaisInvalidas();
     }
 
+    res.set('Cache-Control','no-store');
+    if(internalCandidato.temporary_until){
+      if(internalCandidato.temporary_until<=Date.now())return credenciaisInvalidas();
+      return res.status(403).json({status:'erro',trocar_senha:true,mensagem:'Defina sua senha pessoal para continuar.'});
+    }
     const payload = {
+      credential_version:internalCandidato.credential_version,
       actor_type: 'INTERNAL_USER' as const,
       user_id: internalCandidato.id,
       nome: internalCandidato.nome,

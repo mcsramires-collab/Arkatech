@@ -533,6 +533,9 @@ export interface TestLabRun {
 // ===================== VISÃO EMPRESA (ADM / AGENTE) =====================
 
 export interface InternalUser {
+  credential_version?: string;
+  temporary_until?: number;
+  password_reset?: { digest:string; expires:number; requested:number };
   id: string;
   nome: string;
   email: string;
