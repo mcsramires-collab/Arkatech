@@ -1,3 +1,4 @@
+import { allowed } from '../channelAccess';
 import { v4 as uuidv4 } from 'uuid';
 import { AverbacaoRequestDTO, AverbacaoResponseDTO, AverbacaoService } from '../averbacao';
 import { dbStore } from '../dbStore';
@@ -337,6 +338,9 @@ export class DocumentIngestionService {
   }
 
   static processXml(input: XmlIngestionInput): AverbacaoResponseDTO {
+    if (!allowed(input.tenant_id,input.source)) {
+      return {status:'erro', codigo:'CHANNEL_BLOCKED', mensagem:'Canal bloqueado para esta empresa.'};
+    }
     const {
       source,
       app_base_url,
@@ -443,6 +447,14 @@ export class DocumentIngestionService {
         };
       }
 
+      if (!allowed(input.tenant_id,input.source)) {
+        document.status = 'RECUSADO';
+        document.codigo_resultado = 'CHANNEL_BLOCKED';
+        document.mensagem_resultado = 'Canal bloqueado para esta empresa.';
+        document.processed_at = new Date().toISOString();
+        dbStore.persist();
+        return {fiscal_document_id:document.id,arquivo:file.filename,aceito_em_alguma_apolice:false,tentativas:[]};
+      }
       this.markProcessing(document);
 
       if (input.policies.length === 0) {
@@ -508,3 +520,4 @@ export class DocumentIngestionService {
     });
   }
 }
+
