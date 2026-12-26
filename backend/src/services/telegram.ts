@@ -1,5 +1,5 @@
 import { dbStore as db } from './dbStore';
-import { handle, expireSessions } from './botFlow';
+import { handle, expireSessions, canReceive } from './botFlow';
 import { allowed } from './channelAccess';
 
 interface Message {
@@ -64,31 +64,35 @@ async function receive(u:Update){
   }catch{reply='Não foi possível concluir. Confira o XML (até 5 MB) e consulte antes de reenviar.'}
   await send(m.chat.id,reply);
 }
-import { canReceive } from './botFlow';
+
 export async function pollTelegram(){
   if(!process.env.TELEGRAM_BOT_TOKEN)return;
   for(;;){
     try{
-      expireSessions();
-      for(const c of db.botContacts.filter(c=>c.notify && c.chat).slice(0,10)){
-        const t=db.tenants.find(x=>x.id===c.tenant);
-        if(!t || t.ambiente!==(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))continue;
-        const updated=c.updated;
-        try{
-          await send(c.chat!,t.razao_social+' • '+c.status+(c.status==='ATIVO' && allowed(t.id,'TELEGRAM')?' • Já pode enviar XML. /start':''));
-          if(updated===c.updated){c.notify=false;db.persist()}
-        }catch{console.warn('Aviso Telegram pendente')}
-      }
-      const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
-      for(const u of updates){
-        if(u.update_id<db.telegramOffset)continue;
-        try{await receive(u)}catch{console.warn('Resposta Telegram não entregue. Consultar histórico antes de reenviar.')}
-        db.telegramOffset=u.update_id+1;
-        db.persist();
-      }
+      await pollOnce();
     }catch{
       console.warn('Falha no ciclo Telegram. Nova tentativa em 5 segundos.');
       await new Promise(resolve=>setTimeout(resolve,5000));
     }
+  }
+}
+
+export async function pollOnce(){
+  expireSessions();
+  for(const c of db.botContacts.filter(c=>c.notify && c.chat && db.tenants.some(t=>t.id===c.tenant && t.ambiente===(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))).slice(0,10)){
+    const t=db.tenants.find(x=>x.id===c.tenant);
+    if(!t || t.ambiente!==(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))continue;
+    const updated=c.updated;
+    try{
+      await send(c.chat!,t.razao_social+' • '+c.status+(c.status==='ATIVO' && allowed(t.id,'TELEGRAM')?' • Já pode enviar XML. /start':''));
+      if(updated===c.updated){c.notify=false;db.persist()}
+    }catch{console.warn('Aviso Telegram pendente')}
+  }
+  const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
+  for(const u of updates){
+    if(u.update_id<db.telegramOffset)continue;
+    try{await receive(u)}catch{console.warn('Resposta Telegram não entregue. Consultar histórico antes de reenviar.')}
+    db.telegramOffset=u.update_id+1;
+    db.persist();
   }
 }

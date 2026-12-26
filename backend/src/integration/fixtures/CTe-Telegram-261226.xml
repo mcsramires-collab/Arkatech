@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cteProc versao="4.00" xmlns="http://www.portalfiscal.inf.br/cte">
+  <CTe xmlns="http://www.portalfiscal.inf.br/cte">
+    <infCte versao="4.00" Id="CTe35260311111111000111570010002612261002612260">
+      <ide>
+        <cUF>35</cUF>
+        <cCT>00261226</cCT>
+        <CFOP>5353</CFOP>
+        <natOp>PRESTACAO DE SERVICO DE TRANSPORTE</natOp>
+        <mod>57</mod>
+        <serie>1</serie>
+        <nCT>261226</nCT>
+        <dhEmi>2026-12-26T10:00:00-03:00</dhEmi>
+        <tpAmb>2</tpAmb>
+        <tpEmis>1</tpEmis>
+        <UFIni>SP</UFIni>
+        <UFFim>MG</UFFim>
+        <toma3>
+          <toma>0</toma>
+        </toma3>
+      </ide>
+      <emit>
+        <CNPJ>11111111000111</CNPJ>
+        <xNome>Transportadora Expressa Teste Ltda</xNome>
+      </emit>
+      <rem>
+        <CNPJ>98765432000188</CNPJ>
+      </rem>
+      <dest>
+        <CNPJ>98765432000188</CNPJ>
+        <xNome>INDUSTRIAS REUNIDAS TESTE SA</xNome>
+      </dest>
+      <exped>
+        <CNPJ>98765432000188</CNPJ>
+      </exped>
+      <receb>
+        <CNPJ>98765432000188</CNPJ>
+      </receb>
+      <toma>
+        <CNPJ>98765432000188</CNPJ>
+      </toma>
+      <vPrest>
+        <vTPrest>1500.00</vTPrest>
+        <vRec>1500.00</vRec>
+      </vPrest>
+      <infCTeNorm>
+        <infCarga>
+          <vCarga>1500.00</vCarga>
+          <proPred>Carga Geral Embalada</proPred>
+        </infCarga>
+      </infCTeNorm>
+      <compl>
+        <xObs>TIPO_EMBALAGEM=Container; Tipo de Embalagem=Container</xObs>
+      </compl>
+    </infCte>
+  </CTe>
+  <protCTe versao="4.00">
+    <infProt>
+      <tpAmb>2</tpAmb>
+      <chCTe>35260311111111000111570010002612261002612260</chCTe>
+      <dhRecbto>2026-12-26T10:00:00-03:00</dhRecbto>
+      <nProt>135200000261226</nProt>
+      <cStat>100</cStat>
+      <xMotivo>Autorizado o uso do CT-e</xMotivo>
+    </infProt>
+  </protCTe>
+</cteProc>
