@@ -534,6 +534,8 @@ export interface TestLabRun {
 
 export interface InternalUser {
   credential_version?: string;
+  admin_recovery_ids?: string[];
+  password_reset_requested_at?: number;
   temporary_until?: number;
   password_reset?: { digest:string; expires:number; requested:number };
   id: string;

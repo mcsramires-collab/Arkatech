@@ -27,10 +27,10 @@ async function send(params: {
   url: string;
   expiresText: string;
 }): Promise<PortalIdentityEmailResult> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const fromEmail = process.env.RESEND_FROM_EMAIL || 'convites@arckatech.com.br';
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const fromEmail = process.env.RESEND_FROM_EMAIL?.trim() || 'convites@arckatech.com.br';
   if (!apiKey) {
-    console.warn(`[portalIdentityEmail] RESEND_API_KEY ausente — envio para ${params.to} ignorado.`);
+    console.warn('[portalIdentityEmail] RESEND_API_KEY ausente — envio ignorado.');
     return { enviado: false, motivo: 'RESEND_API_KEY não configurada no ambiente do servidor.' };
   }
 
@@ -60,6 +60,7 @@ async function send(params: {
   try {
     const response = await fetch(RESEND_API_URL, {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json'

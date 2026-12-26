@@ -416,3 +416,24 @@ test('ADM troca a senha temporária e reutiliza a sessão no laboratório',async
   await click('Sair');
   await expect(page.getByLabel('E-mail interno')).toBeVisible();
 });
+
+test('Link de recuperação continua utilizável após recarregar até a senha ser salva',async({page})=>{
+  await mockApi(page);
+  const code='a'.repeat(64);
+  const nova='senha-nova-ficticia';
+  await page.route('**/api/v1/auth/internal/password',async r=>{
+    expect(r.request().postDataJSON()).toEqual({nova,code});
+    await r.fulfill({json:{status:'sucesso',mensagem:'Senha atualizada'}});
+  });
+  await page.goto('/#adm-reset='+code);
+  await expect(page.getByRole('heading',{name:'Criar nova senha'})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Criar nova senha'})).toBeVisible();
+  await page.getByLabel('Nova senha',{exact:true}).fill(nova);
+  await page.getByLabel('Confirmar nova senha').fill(nova);
+  await page.getByRole('button',{name:'Salvar senha'}).click();
+  await expect(page.getByRole('heading',{name:'Senha atualizada'})).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await page.getByRole('button',{name:'Voltar ao painel'}).click();
+  await expect(page.getByRole('button',{name:'Laboratório de Testes'})).toBeVisible();
+});
