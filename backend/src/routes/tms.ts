@@ -1,3 +1,4 @@
+import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import { authMiddleware, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { checkActivated } from '../services/accountActivation';
@@ -40,6 +41,7 @@ router.post('/documents', authMiddleware, async (req: AuthenticatedRequest, res:
   const gate = checkActivated(tenantId);
   if (!gate.ok) return res.status(gate.code ?? 400).json(gate.body);
 
+  if (!allowed(tenantId,'TMS')) return res.status(403).json({status:'erro',codigo:'CHANNEL_BLOCKED',mensagem:'Canal bloqueado para esta empresa.'});
   const sourceSystem = String(req.body.source_system || '').trim();
   const documents = req.body.documents;
 
@@ -185,3 +187,4 @@ router.post('/documents', authMiddleware, async (req: AuthenticatedRequest, res:
 });
 
 export default router;
+

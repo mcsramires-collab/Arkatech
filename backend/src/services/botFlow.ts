@@ -96,6 +96,7 @@ export function handle(input:BotInput):string{
   }
   if(input.phone || text==='/start'){s.step=undefined;return menu}
   if(xml){
+    if(step?.kind==='choose')return 'Há um XML aguardando escolha. Escolha as empresas ou use /cancelar antes de enviar outro.';
     s.step=undefined;
     if(!ts.length)return 'Solicite acesso em /empresa.';
     const candidates=destinations(ts,xml).map(d=>d.t);

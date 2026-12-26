@@ -31,6 +31,7 @@ channelRouter.post('/tenant/bot-contacts',authMiddleware,(req:AuthenticatedReque
 channelRouter.post('/channel-controls/:tenant',backofficeAuthMiddleware,(req:BackofficeAuthenticatedRequest,res)=>{
   const a=req.backoffice!;
   const tenant=req.params.tenant;
+  if(!db.tenantUsers.some(u=>u.id===a.user_id && u.tenant_id===a.tenant_id && u.status==='ATIVO') || a.partner_type==='ASSESSORIA')return res.sendStatus(403);
   const insurer=a.actor_type==='SEGURADORA' && a.insurer_id;
   const broker=a.actor_type==='CORRETORA' && a.broker_id;
   if(!db.policies.some(p=>p.tenant_id===tenant && p.status==='ATIVA' &&

@@ -45,3 +45,34 @@ test('ativação, solicitação única, aprovação, consulta restrita e revoga�
     expect(canReceive(871)).toBe(false);
   });
 });
+
+import { MockGeneratorService } from './mockGenerator';
+import type { Policy } from '../types';
+test('CT-e real do gerador: escolha, revogação, processamento e duplicidade',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const chat=872;
+    const base={chat,name:'Ana',ref:'100'};
+    db.channelBlocks=[];
+    db.fiscalDocuments=[];db.averbacoes=[];db.documentRules=[];db.policyRules=[];
+    db.insurerCoverages=[];db.policyBusinessSettings=[];db.policyTitularityRules=[];
+    db.tenants=['12345678000190','98765432000188'].map((cnpj,i)=>({
+      id:'tg'+i,cnpj,role:'TRANSPORTADOR',razao_social:'Empresa '+i,ambiente:'teste',status:'ATIVO',conta_ativada:true
+    } as Tenant));
+    db.policies=db.tenants.map(t=>({id:t.id+'-p',numero_apolice:'Teste',tenant_id:t.id,ramo:'RCTRC',
+      status:'ATIVA',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',
+      insurer_id:'i',broker_id:'b',permitir_inativo_vencido:false,aceita_averbacao_como_destinatario:true} as Policy));
+    db.botContacts=db.tenants.map(t=>({tenant:t.id,id:t.id+'-c',name:'Ana',phone:'5511999998888',status:'ATIVO',updated:''}));
+    const xml=MockGeneratorService.generateMockXML({tenantId:'tg0',tipoDoc:'CTE',documentNumber:101,
+      tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-01T12:00:00Z'});
+    handle({...base,phone:'11999998888'});
+    expect(handle({...base,xml})).toContain('Todas');
+    expect(db.fiscalDocuments).toHaveLength(0);
+    db.botContacts[1].status='REVOGADO';
+    const result=handle({...base,text:'Todas'});
+    expect(result).toContain('indisponível');
+    expect(result).toContain('SUCESSO');
+    expect(db.fiscalDocuments.map(d=>d.tenant_id)).toEqual(['tg0']);
+    expect(handle({...base,xml,ref:'101'})).toContain('duplicado');
+    expect(db.averbacoes).toHaveLength(1);
+  });
+});

@@ -1,3 +1,4 @@
+import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import multer from 'multer';
 import crypto from 'crypto';
@@ -306,6 +307,7 @@ router.post(
     const gate = checkActivated(tenantId);
     if (!gate.ok) return res.status(gate.code ?? 400).json(gate.body);
 
+  if (!allowed(tenantId,'PORTAL')) return res.status(403).json({status:'erro',codigo:'CHANNEL_BLOCKED',mensagem:'Canal bloqueado para esta empresa.'});
     const files = req.files as Express.Multer.File[] | undefined;
     if (!files || files.length === 0) {
       return res.status(400).json({
@@ -959,3 +961,4 @@ router.get('/dashboard-stats', authMiddleware, (req: AuthenticatedRequest, res: 
 });
 
 export default router;
+
