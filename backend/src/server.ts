@@ -1,3 +1,4 @@
+import { bootstrapAdmin, internalAccess } from './services/internalAccess';
 import { channelRouter } from "./routes/channelAccess";
 import { pollTelegram } from "./services/telegram";
 import express from 'express';
@@ -51,6 +52,7 @@ app.get('/health', (req, res) => {
 // Rotas da Aplicação
 app.use('/api/v1',channelRouter);
 app.use('/api/v1/contracts', contractRoutes);
+app.use('/api/v1/auth', internalAccess);
 app.use('/api/v1/auth', portalIdentityRoutes);
 app.use('/api/v1/auth', authRoutes);
 // Antes de qualquer averbação, materializa migrações cujo início programado já chegou e cujo
@@ -100,6 +102,7 @@ app.use('/api/v1/integrations/whatsapp', whatsappIntegrationRoutes);
 // apenas importado e o próprio teste abre uma porta efêmera, evitando conflito de porta e
 // permitindo exercitar os contratos HTTP reais com Node fetch.
 if (require.main === module) {
+  bootstrapAdmin();
   app.listen(PORT, () => {
     void pollTelegram();
     console.log(`🚀 ARCKATECH API de Averbação rodando na porta ${PORT}`);

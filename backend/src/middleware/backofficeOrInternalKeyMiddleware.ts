@@ -1,3 +1,4 @@
+import { internalSessionValid } from '../services/internalAccess';
 import { Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { ResponseEngine } from '../services/responseEngine';
@@ -43,7 +44,7 @@ function tentarAutenticarBearer(req: BackofficeAuthenticatedRequest): boolean {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, getJwtSecret()) as any;
-    if (!decoded.actor_type) return false; // token de outro contexto (ex: /auth/token, /portal-login)
+    if (!decoded.actor_type || !internalSessionValid(decoded)) return false; // token de outro contexto (ex: /auth/token, /portal-login)
     // Fase 5 (item 3) — revogação: mesmo padrão de backofficeAuthMiddleware.ts — um Bearer
     // revogado (hoje só via logout real) não autentica aqui também, mesmo que a chave interna
     // pudesse funcionar como alternativa mais abaixo (não faz sentido "cair" pra outra
@@ -85,7 +86,7 @@ export function backofficeOrInternalKeyMiddleware(
   next: NextFunction
 ) {
   if (tentarAutenticarBearer(req)) return next();
-  if (tentarAutenticarChaveInterna(req)) return next();
+  if (!req.headers.authorization && tentarAutenticarChaveInterna(req)) return next();
 
   const errFormat = ResponseEngine.formatResponse('ERR-4001');
   return res.status(401).json({

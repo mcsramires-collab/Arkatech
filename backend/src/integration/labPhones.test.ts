@@ -12,7 +12,7 @@ test('Laboratório aprova somente o vínculo pendente escolhido em teste, com AD
     process.env.JWT_SECRET=key;
     process.env.INTERNAL_API_KEY=key;
     process.env.TELEGRAM_ENV='teste';
-    db.internalUsers=[{id:'operator',role:'ADM',status:'ATIVO'} as InternalUser];
+    db.internalUsers=[{id:'operator',role:'ADM',status:'ATIVO'},{id:'support',role:'AGENTE',status:'ATIVO'}] as InternalUser[];
     db.tenants=['a','b','prod','block'].map(id=>({id,cnpj:id,razao_social:'Empresa '+id,role:'TRANSPORTADOR',
       ambiente:id==='prod'?'producao':'teste',status:'ATIVO',conta_ativada:true} as Tenant));
     db.botContacts=db.tenants.map(t=>({tenant:t.id,id:'c'+t.id,name:'Ana',phone:'5511999998888',
@@ -23,7 +23,7 @@ test('Laboratório aprova somente o vínculo pendente escolhido em teste, com AD
     const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/v1/admin/test-lab/bot-contacts';
     const call=(id?:string,role='ADM',tenant=id)=>fetch(url,{
       method:'POST',headers:{'Content-Type':'application/json','x-internal-api-key':key,
-        ...(role?{Authorization:'Bearer '+jwt.sign({actor_type:'INTERNAL_USER',role,user_id:'operator'},key,{expiresIn:600})}:{})},
+        ...(role?{Authorization:'Bearer '+jwt.sign({actor_type:'INTERNAL_USER',role,user_id:role==='AGENTE'?'support':'operator'},key,{expiresIn:600})}:{})},
       body:JSON.stringify(id?{action:'approve',id:'c'+id,tenant,cnpj:tenant}:{action:'list'})
     });
     try{

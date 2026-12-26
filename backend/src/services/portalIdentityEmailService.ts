@@ -67,13 +67,12 @@ async function send(params: {
       body: JSON.stringify({ from: fromEmail, to: [params.to], subject: params.subject, html })
     });
     if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      console.error(`[portalIdentityEmail] Resend HTTP ${response.status}: ${body}`);
+      console.error('[portalIdentityEmail] Resend HTTP',response.status);
       return { enviado: false, motivo: `A Resend recusou o envio (HTTP ${response.status}).` };
     }
     return { enviado: true };
   } catch (error) {
-    console.error('[portalIdentityEmail] Falha de rede no envio.', error);
+    console.error('[portalIdentityEmail] Falha de rede no envio.');
     return { enviado: false, motivo: 'Erro de rede ao tentar enviar o e-mail.' };
   }
 }
@@ -107,4 +106,10 @@ export function sendPortalUserInviteEmail(params: {
     url,
     expiresText: 'Este convite expira em 7 dias.'
   });
+}
+
+export function sendInternalReset(to:string,url:string){
+  return send({to,url,subject:'Redefinição de senha do painel interno Arckatech',
+    title:'Redefina sua senha',intro:'Recebemos um pedido de redefinição para sua conta interna.',
+    button:'Criar nova senha',expiresText:'Este link expira em 15 minutos.'});
 }

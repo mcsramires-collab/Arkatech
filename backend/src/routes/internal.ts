@@ -1,3 +1,5 @@
+import {backofficeAuthMiddleware,BackofficeAuthenticatedRequest} from '../middleware/authMiddleware';
+import {emailOf,validEmail} from '../services/internalAccess';
 import { normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,14 +12,8 @@ import { Tenant, Insurer, InternalUser } from '../types';
 
 const router = Router();
 
-/**
- * Senha temporária real para um InternalUser recém-criado (ADM/Agente) — mesmo padrão já usado
- * em tenant.ts (gerarSenhaTemporaria) e admin.ts (tenant-users). Não existe rota de login para
- * InternalUser hoje, então isto não desbloqueia nada por si só — mas evita o hash falso
- * (`hash_${uuid}`) que existia aqui antes, inconsistente com o resto do backend.
- */
 function gerarSenhaTemporaria(): string {
-  return crypto.randomBytes(9).toString('base64url');
+  return crypto.randomBytes(18).toString('base64url');
 }
 
 /**
@@ -169,13 +165,26 @@ router.delete('/insurers/:id', (req, res) => {
 });
 
 // --- Gestão de ADM / Agentes ARCKATECH ---
+router.use('/users',backofficeAuthMiddleware,(req:BackofficeAuthenticatedRequest,res,next)=>{
+  res.set('Cache-Control','no-store');
+  if(req.backoffice?.actor_type!=='INTERNAL_USER'||req.backoffice.role!=='ADM'){
+    return res.status(403).json({status:'erro',mensagem:'Apenas ADM interno.'});
+  }
+  next();
+});
+function profile({id,nome,email,role,rbac_profile_id,status,created_at}:InternalUser){
+  return {id,nome,email,role,rbac_profile_id,status,created_at};
+}
 router.get('/users', (req, res) => {
-  return res.json({ status: 'sucesso', users: dbStore.internalUsers });
+  return res.json({ status: 'sucesso', users: dbStore.internalUsers.map(profile) });
 });
 
 router.post('/users', async (req, res) => {
-  const { nome, email, role, rbac_profile_id } = req.body;
-  if (!nome || !email || !role) {
+  const { nome, role } = req.body;
+  const rbac_profile_id=role==='AGENTE'?dbStore.rbacProfiles.find(p=>p.owner_type==='ARCKATECH' &&
+    (req.body.rbac_profile_id?p.id===req.body.rbac_profile_id:p.nome_perfil==='Agente de Suporte'))?.id:undefined;
+  const email=emailOf(req.body.email);
+  if (typeof nome!=='string' || !nome.trim() || !validEmail(email) || !['ADM','AGENTE'].includes(role)) {
     return res.status(400).json({ status: 'erro', mensagem: 'nome, email e role (ADM ou AGENTE) são obrigatórios.' });
   }
   if (role === 'AGENTE' && !rbac_profile_id) {
@@ -185,7 +194,10 @@ router.post('/users', async (req, res) => {
   const senhaTemporaria = gerarSenhaTemporaria();
   const passwordHash = await bcrypt.hash(senhaTemporaria, 10);
 
+  if(dbStore.internalUsers.some(u=>emailOf(u.email)===email))return res.status(409).json({status:'erro',mensagem:'E-mail interno já cadastrado.'});
   const newUser: InternalUser = {
+    temporary_until: Date.now()+86400000,
+    credential_version: uuidv4(),
     id: uuidv4(),
     nome,
     email,
@@ -197,10 +209,7 @@ router.post('/users', async (req, res) => {
   };
   dbStore.internalUsers.push(newUser);
   dbStore.persist();
-  // Senha em texto plano devolvida uma única vez — mesmo padrão de POST /admin/tenant-users e
-  // POST /tenant/users. Não há ainda envio de e-mail nem rota de login para InternalUser; fica
-  // registrada aqui só para manter o hash real consistente com o resto do backend.
-  return res.json({ status: 'sucesso', user: newUser, senha_temporaria: senhaTemporaria });
+  return res.json({ status: 'sucesso', user: profile(newUser), senha_temporaria: senhaTemporaria });
 });
 
 router.put('/users/:id', (req, res) => {
@@ -210,17 +219,21 @@ router.put('/users/:id', (req, res) => {
     return res.status(404).json({ status: 'erro', mensagem: 'Usuário interno não encontrado.' });
   }
   const { nome, email, rbac_profile_id, status } = req.body;
+  if(email!==undefined && emailOf(email)!==emailOf(user.email))return res.status(400).json({status:'erro',mensagem:'O e-mail de acesso não pode ser alterado aqui.'});
+  if(status!==undefined && (!['ATIVO','INATIVO'].includes(status) || (status==='INATIVO' && user.id===(req as BackofficeAuthenticatedRequest).backoffice?.user_id)))return res.status(400).json({status:'erro',mensagem:'Alteração de status inválida.'});
+  if(status==='INATIVO'){user.credential_version=uuidv4();delete user.password_reset}
   if (nome !== undefined) user.nome = nome;
-  if (email !== undefined) user.email = email;
+
   if (rbac_profile_id !== undefined) user.rbac_profile_id = rbac_profile_id;
   if (status !== undefined) user.status = status;
 
   dbStore.persist();
-  return res.json({ status: 'sucesso', user });
+  return res.json({ status: 'sucesso', user:profile(user) });
 });
 
 router.delete('/users/:id', (req, res) => {
   const { id } = req.params;
+  if(id===(req as BackofficeAuthenticatedRequest).backoffice?.user_id)return res.status(400).json({status:'erro',mensagem:'Não é possível remover a própria conta.'});
   dbStore.internalUsers = dbStore.internalUsers.filter((u) => u.id !== id);
   dbStore.persist();
   return res.json({ status: 'sucesso', mensagem: 'Usuário interno removido com sucesso.' });

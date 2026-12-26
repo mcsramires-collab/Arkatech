@@ -23,6 +23,14 @@ export class ApiClient {
     }
   }
 
+  static internalPassword(body:{email?:string;senha?:string;nova:string;code?:string}) {
+    return this.request('/api/v1/auth/internal/password',{method:'POST',body:JSON.stringify(body)});
+  }
+
+  static internalForgot(email:string) {
+    return this.request('/api/v1/auth/internal/forgot',{method:'POST',body:JSON.stringify({email})});
+  }
+
   static labLogin(email:string, senha:string) {
     return this.request('/api/v1/auth/backoffice-login', {method:'POST',body:JSON.stringify({email,senha})});
   }
@@ -250,12 +258,13 @@ export class ApiClient {
     });
   }
 
-  static getInternalUsers() {
-    return this.request('/api/v1/internal/users');
+  static getInternalUsers(token:string) {
+    return this.request('/api/v1/internal/users',{headers:{Authorization:'Bearer '+token}});
   }
 
-  static createInternalUser(payload: { nome: string; email: string; role: 'ADM' | 'AGENTE'; rbac_profile_id?: string }) {
+  static createInternalUser(token:string,payload: { nome: string; email: string; role: 'ADM' | 'AGENTE'; rbac_profile_id?: string }) {
     return this.request('/api/v1/internal/users', {
+      headers:{Authorization:'Bearer '+token},
       method: 'POST',
       body: JSON.stringify(payload)
     });

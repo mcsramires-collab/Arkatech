@@ -1,3 +1,4 @@
+import { InternalLogin, useInternal } from './components/InternalSession';
 import React, { useState, useEffect } from 'react';
 import {
   ShieldCheck,
@@ -31,6 +32,7 @@ import { PendingActivationNotice } from './components/PendingActivationNotice';
 import { Tenant, Policy, PolicyRule, DocumentRule, ResponseTemplate, BatchTestRun, Insurer, Broker, TipoDocumento, InsurerCoverage } from './types';
 
 export function App() {
+  const internal=useInternal();
   const [activeTab, setActiveTab] = useState<
     | 'dashboard'
     | 'tenants'
@@ -148,6 +150,9 @@ export function App() {
     role: 'AGENTE'
   });
 
+  useEffect(()=>{
+    if(!internal.token){setCompanyInternalUsers([]);setCompanyGlobalReport(null);setCompanyTenants([])}
+  },[internal.token]);
   // Selected State Filters
   const [selectedTenantId, setSelectedTenantId] = useState<string>('');
 
@@ -433,7 +438,7 @@ export function App() {
     const tenantsRes = await ApiClient.getInternalTenants();
     if (tenantsRes.status === 'sucesso') setCompanyTenants(tenantsRes.tenants);
 
-    const usersRes = await ApiClient.getInternalUsers();
+    const usersRes = await ApiClient.getInternalUsers(internal.token);
     if (usersRes.status === 'sucesso') setCompanyInternalUsers(usersRes.users);
 
     const reportRes = await ApiClient.getGlobalRelatorio();
@@ -462,8 +467,9 @@ export function App() {
       alert('Informe nome e e-mail.');
       return;
     }
-    const res = await ApiClient.createInternalUser(newInternalUserForm);
+    const res = await ApiClient.createInternalUser(internal.token,newInternalUserForm);
     if (res.status === 'sucesso') {
+      if(res.senha_temporaria)window.alert('Usuário criado para '+newInternalUserForm.email+'. Guarde a senha temporária agora. Ela expira em 24 horas e será exibida somente uma vez.\n\n'+res.senha_temporaria);
       setNewInternalUserForm({ nome: '', email: '', role: 'AGENTE' });
       handleLoadCompanyView();
     } else {
@@ -743,6 +749,13 @@ export function App() {
           </div>
         </div>
 
+        {internal.token && <div style={{display:'grid',gap:8}}>
+          <small style={{overflowWrap:'anywhere'}}>{internal.email}</small>
+          <div style={{display:'flex',gap:6}}>
+            <button className="btn btn-secondary" onClick={internal.changePassword}>Alterar senha</button>
+            <button className="btn btn-secondary" onClick={internal.exit}>Sair</button>
+          </div>
+        </div>}
         <nav>
           <ul className="nav-menu">
             <li>
@@ -2094,7 +2107,8 @@ export function App() {
         )}
 
         {/* TAB EXTRA: VISÃO EMPRESA (ADM) — provisionamento de seguradoras, usuários internos, relatório global */}
-        {activeTab === 'companyview' && (
+        {activeTab === 'companyview' && !internal.token && <InternalLogin/>}
+        {activeTab === 'companyview' && internal.token && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
             <div className="table-container" style={{ padding: '24px' }}>
               <h2 style={{ fontFamily: 'var(--font-heading)', fontSize: '1.2rem', marginBottom: '16px' }}>
