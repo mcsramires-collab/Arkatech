@@ -69,7 +69,7 @@ export function InternalLogin({code,changing,close,lab}:{code?:string;changing?:
     <h2>{titles[mode]}</h2>
     {mode==='login' && <p>Use a conta de ADM interno da Arckatech.</p>}
     {message && <p role="status">{message}</p>}
-    {mode==='forgot' && <small>Use o e-mail da conta interna. Após a solicitação, aguarde um minuto antes de tentar novamente.</small>
+    {mode==='forgot' && <small>Use o e-mail da conta interna. Após a solicitação, aguarde um minuto antes de tentar novamente.</small>}
     {!code && mode!=='done' && <input required className="form-input" aria-label="E-mail interno" placeholder="E-mail interno" type="email" autoComplete="username" readOnly={changing} value={email} onChange={e=>setEmail(e.target.value)}/>}
     {['login','change'].includes(mode) && <input required className="form-input" aria-label="Senha" placeholder={password?'Senha atual ou temporária':'Senha'} name="senha" type="password" autoComplete="current-password"/>}
     {password && <>

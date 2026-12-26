@@ -77,7 +77,7 @@ test('Recuperação administrativa via ambiente: permite redefinir uma vez, sem 
     const saved=process.env;
     const email='recover@example.test';
     const secret=()=>randomBytes(20).toString('hex');
-    const initial=secret(),next=secret(),other=secret();
+    const initial='abcde0123456',next=secret(),other=secret();
     process.env={...saved,ARCKATECH_ADMIN_EMAIL:email,ARCKATECH_ADMIN_PASSWORD:initial};
     delete process.env.ARCKATECH_ADMIN_RECOVERY_ID;
     db.internalUsers=[];
