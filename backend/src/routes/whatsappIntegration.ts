@@ -1,3 +1,4 @@
+import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import { whatsappIntegrationMiddleware } from '../middleware/whatsappIntegrationMiddleware';
 import { checkActivated } from '../services/accountActivation';
@@ -80,6 +81,7 @@ router.post('/inbound', async (req, res: Response) => {
     });
   }
 
+  if (kind === 'DOCUMENT' && !allowed(tenant.id,'WHATSAPP')) return res.status(403).json({status:'erro',codigo:'CHANNEL_BLOCKED',mensagem:'Canal bloqueado para esta empresa.'});
   if (kind === 'TEXT') {
     const text = String(req.body.text || '').trim();
     if (!text) {
@@ -377,3 +379,4 @@ router.post('/outbox/:id/status', (req, res: Response) => {
 });
 
 export default router;
+

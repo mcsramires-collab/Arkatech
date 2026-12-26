@@ -4,7 +4,7 @@ export type TenantOperationType = 'TRANSPORTADOR' | 'EMBARCADOR' | 'AMBOS';
 export type UserRole = 'ADMIN' | 'SEGURADORA' | 'CORRETORA' | 'TRANSPORTADOR';
 export type RamoApolice = 'RCTRC' | 'RCDC' | 'RCV';
 export type TipoDocumento = 'CTE' | 'NFE' | 'NFSE' | 'MDFE';
-export type DocumentIngestionSource = 'API' | 'PORTAL' | 'SEFAZ' | 'TMS' | 'WHATSAPP' | 'INTERNAL';
+export type DocumentIngestionSource = 'API' | 'PORTAL' | 'SEFAZ' | 'TMS' | 'WHATSAPP' | 'TELEGRAM' | 'INTERNAL';
 export type FiscalCaptureMode = 'DISTRIBUTION' | 'OUTBOUND' | 'MANUAL' | 'INTEGRATION';
 export type FiscalDocumentStatus =
   | 'RECEBIDO'
@@ -1236,3 +1236,4 @@ export interface PartnerChangeNotification {
   created_at: string;
   respondido_em?: string;
 }
+

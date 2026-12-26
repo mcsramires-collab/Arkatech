@@ -1,3 +1,5 @@
+import { channelRouter } from "./routes/channelAccess";
+import { pollTelegram } from "./services/telegram";
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -47,6 +49,7 @@ app.get('/health', (req, res) => {
 });
 
 // Rotas da Aplicação
+app.use('/api/v1',channelRouter);
 app.use('/api/v1/contracts', contractRoutes);
 app.use('/api/v1/auth', portalIdentityRoutes);
 app.use('/api/v1/auth', authRoutes);
@@ -98,9 +101,11 @@ app.use('/api/v1/integrations/whatsapp', whatsappIntegrationRoutes);
 // permitindo exercitar os contratos HTTP reais com Node fetch.
 if (require.main === module) {
   app.listen(PORT, () => {
+    void pollTelegram();
     console.log(`🚀 ARCKATECH API de Averbação rodando na porta ${PORT}`);
     console.log(`⚡ Ambientes isolados (teste vs producao) habilitados.`);
   });
 }
 
 export default app;
+

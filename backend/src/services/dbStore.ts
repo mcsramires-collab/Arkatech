@@ -94,6 +94,9 @@ class DBStore {
   // Fase 4 — Tela de Suporte real do Portal do Segurado (backlog item, auditoria de 27/08).
   public supportTickets: SupportTicket[] = [];
   public supportMessages: SupportMessage[] = [];
+  public botContacts: import('./channelAccess').Contact[] = [];
+  public channelBlocks: import('./channelAccess').ChannelBlock[] = [];
+  public telegramOffset = 0;
   public whatsappMessages: WhatsappMessage[] = [];
   // Fase 5 (item 3) — Login real + RBAC: revogação de sessão antes do vencimento natural
   // (ver types/index.ts, RevokedToken, para o desenho completo).
@@ -180,6 +183,9 @@ class DBStore {
           updated_at: ticket.updated_at || ticket.created_at || new Date().toISOString()
         }));
         this.supportMessages = parsed.supportMessages || [];
+        this.botContacts = parsed.botContacts || [];
+        this.channelBlocks = parsed.channelBlocks || [];
+        this.telegramOffset = parsed.telegramOffset || 0;
         this.whatsappMessages = parsed.whatsappMessages || [];
         this.revokedTokens = parsed.revokedTokens || [];
 
@@ -283,6 +289,9 @@ class DBStore {
             policyCoverageValues: this.policyCoverageValues,
             supportTickets: this.supportTickets,
             supportMessages: this.supportMessages,
+            botContacts: this.botContacts,
+            channelBlocks: this.channelBlocks,
+            telegramOffset: this.telegramOffset,
             whatsappMessages: this.whatsappMessages,
             revokedTokens: this.revokedTokens
           },
@@ -1342,3 +1351,4 @@ export const dbStore = new Proxy(rootStore, {
     return Reflect.set(labStorage.getStore() ?? target, key, value);
   }
 });
+

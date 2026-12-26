@@ -60,6 +60,42 @@ export interface AverbacaoResponseDTO {
 }
 
 export class AverbacaoService {
+  static matchOwner(tenant:Tenant, policy:Policy, parsedDoc:ReturnType<typeof XMLParserService.parse>) {
+    const tenantCnpjLimpo = normalizeCnpj(tenant.cnpj);
+    const norm = (value?: string | number) => value !== undefined && value !== null ? normalizeCnpj(value) : undefined;
+    const isEmitente = norm(parsedDoc.cnpjEmitente) === tenantCnpjLimpo;
+    const titularityRules = dbStore.policyTitularityRules.filter((rule) => rule.policy_id === policy.id);
+    let matchedByFuncao = false;
+    let funcaoUsada: string | undefined;
+
+    if (!isEmitente) {
+      if (titularityRules.length > 0) {
+        const titularityMatch = DocumentTitularityService.match(parsedDoc, titularityRules, tenant.cnpj);
+        matchedByFuncao = titularityMatch.matched;
+        funcaoUsada = titularityMatch.funcao;
+      } else {
+        matchedByFuncao =
+          Boolean(policy.aceita_averbacao_como_destinatario) &&
+          norm(parsedDoc.cnpjDestinatario) === tenantCnpjLimpo;
+        if (matchedByFuncao) funcaoUsada = 'DESTINATARIO';
+      }
+    }
+
+    let matchedByBypass = false;
+    if (!isEmitente && !matchedByFuncao) {
+      const bypassRules = dbStore.policyBypassRules.filter((rule) => rule.policy_id === policy.id);
+      matchedByBypass = bypassRules.some((rule) => {
+        const rotaOk =
+          (!rule.rota_uf_origem || rule.rota_uf_origem === parsedDoc.ufOrigem) &&
+          (!rule.rota_uf_destino || rule.rota_uf_destino === parsedDoc.ufDestino);
+        const produtoOk = !rule.produto_predominante || rule.produto_predominante === parsedDoc.produtoPredominante;
+        return rotaOk && produtoOk;
+      });
+    }
+
+    return {isEmitente, matchedByFuncao, matchedByBypass, funcaoUsada};
+  }
+
   private static erro(
     codigo: string,
     replacements: Record<string, string> = {},
@@ -365,38 +401,9 @@ export class AverbacaoService {
       return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id, explicacao_nao_tecnica: fmt.explicacao_nao_tecnica, orientacao_correcao: fmt.orientacao_correcao };
     }
 
-    const tenantCnpjLimpo = normalizeCnpj(tenant.cnpj);
     const norm = (value?: string | number) => value !== undefined && value !== null ? normalizeCnpj(value) : undefined;
-    const isEmitente = norm(parsedDoc.cnpjEmitente) === tenantCnpjLimpo;
-    const titularityRules = dbStore.policyTitularityRules.filter((rule) => rule.policy_id === policy.id);
-    let matchedByFuncao = false;
-    let funcaoUsada: string | undefined;
-
-    if (!isEmitente) {
-      if (titularityRules.length > 0) {
-        const titularityMatch = DocumentTitularityService.match(parsedDoc, titularityRules, tenant.cnpj);
-        matchedByFuncao = titularityMatch.matched;
-        funcaoUsada = titularityMatch.funcao;
-      } else {
-        matchedByFuncao =
-          Boolean(policy.aceita_averbacao_como_destinatario) &&
-          norm(parsedDoc.cnpjDestinatario) === tenantCnpjLimpo;
-        if (matchedByFuncao) funcaoUsada = 'DESTINATARIO';
-      }
-    }
-
-    let matchedByBypass = false;
-    if (!isEmitente && !matchedByFuncao) {
-      const bypassRules = dbStore.policyBypassRules.filter((rule) => rule.policy_id === policy.id);
-      matchedByBypass = bypassRules.some((rule) => {
-        const rotaOk =
-          (!rule.rota_uf_origem || rule.rota_uf_origem === parsedDoc.ufOrigem) &&
-          (!rule.rota_uf_destino || rule.rota_uf_destino === parsedDoc.ufDestino);
-        const produtoOk = !rule.produto_predominante || rule.produto_predominante === parsedDoc.produtoPredominante;
-        return rotaOk && produtoOk;
-      });
-    }
-
+    const {isEmitente, matchedByFuncao, matchedByBypass, funcaoUsada} =
+      this.matchOwner(tenant, policy, parsedDoc);
     if (!isEmitente && !matchedByFuncao && !matchedByBypass) {
       const fmt = ResponseEngine.formatResponse('ERR-4008');
       if (filaGenericaHabilitada) {
@@ -761,3 +768,4 @@ export class AverbacaoService {
     }, appBaseUrl);
   }
 }
+
