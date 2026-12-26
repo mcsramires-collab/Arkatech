@@ -1,5 +1,5 @@
 import { dbStore as db } from './dbStore';
-import { handle, expireSessions } from './botFlow';
+import { handle, expireSessions, canReceive } from './botFlow';
 import { allowed } from './channelAccess';
 
 interface Message {
@@ -9,12 +9,26 @@ interface Message {
 }
 type Update={update_id:number;message?:Message};
 const limit=5*1024*1024;
+const token=()=>process.env.TELEGRAM_BOT_TOKEN?.trim();
+class TelegramError extends Error {}
+function reason(e:unknown){
+  if(e instanceof TelegramError)return e.message;
+  const code=(e as {cause?:{code?:string}})?.cause?.code;
+  if(code && ['ENOTFOUND','EAI_AGAIN','ECONNRESET','ETIMEDOUT','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','ECONNREFUSED'].includes(code))return 'rede: '+code;
+  return e instanceof Error && e.name==='TimeoutError'?'tempo esgotado':'falha interna ou de rede';
+}
 async function api<T>(method:string,params:object):Promise<T>{
-  const response=await fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/'+method,{
+  const response=await fetch('https://api.telegram.org/bot'+token()+'/'+method,{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(params),
     signal:AbortSignal.timeout(20000),redirect:'error'});
   const body=await response.json() as {ok:boolean;result:T};
-  if(!response.ok||!body.ok)throw Error('Telegram indisponível');
+  if(!response.ok||!body.ok){
+    const hints:Record<number,string>={
+      401:'verifique o token',404:'verifique o formato do token',403:'acesso negado pelo Telegram',
+      409:'verifique webhook ativo ou outra instância em polling',429:'limite de chamadas'
+    };
+    throw new TelegramError(method+' HTTP '+response.status+' '+(hints[response.status]||''));
+  }
   return body.result;
 }
 async function send(chat_id:number,reply:string){
@@ -34,7 +48,7 @@ async function download(d:NonNullable<Message['document']>){
   if(!d.file_name?.toLowerCase().endsWith('.xml') || !d.file_size || d.file_size>limit)throw Error('XML');
   const f=await api<{file_path:string}>('getFile',{file_id:d.file_id});
   if(!/^[\w/-]+\.xml$/i.test(f.file_path))throw Error('XML');
-  const r=await fetch('https://api.telegram.org/file/bot'+process.env.TELEGRAM_BOT_TOKEN+'/'+f.file_path,
+  const r=await fetch('https://api.telegram.org/file/bot'+token()+'/'+f.file_path,
     {signal:AbortSignal.timeout(15000),redirect:'error'});
   if(!r.ok || !r.body)throw Error('XML');
   const reader=r.body.getReader();
@@ -64,31 +78,54 @@ async function receive(u:Update){
   }catch{reply='Não foi possível concluir. Confira o XML (até 5 MB) e consulte antes de reenviar.'}
   await send(m.chat.id,reply);
 }
-import { canReceive } from './botFlow';
+
+export async function checkBot(){
+  try{
+    const me=await api<{username:string}>('getMe',{});
+    if(/^[a-zA-Z0-9_]{1,32}$/.test(me.username))console.info('[Telegram] Autenticado como @'+me.username);
+    const info=await api<{url:string}>('getWebhookInfo',{});
+    if(info.url)console.warn('[Telegram] Webhook ativo impede getUpdates. Verifique a configuração do bot.');
+  }catch(e){console.warn('[Telegram] Diagnóstico: '+reason(e))}
+}
+
 export async function pollTelegram(){
-  if(!process.env.TELEGRAM_BOT_TOKEN)return;
+  if(!token()){
+    console.warn('[Telegram] Desativado. TELEGRAM_BOT_TOKEN ausente na API.');
+    return;
+  }
+  console.info('[Telegram] Iniciando polling. Ambiente: '+(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'));
+  void checkBot();
   for(;;){
     try{
-      expireSessions();
-      for(const c of db.botContacts.filter(c=>c.notify && c.chat).slice(0,10)){
-        const t=db.tenants.find(x=>x.id===c.tenant);
-        if(!t || t.ambiente!==(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))continue;
-        const updated=c.updated;
-        try{
-          await send(c.chat!,t.razao_social+' • '+c.status+(c.status==='ATIVO' && allowed(t.id,'TELEGRAM')?' • Já pode enviar XML. /start':''));
-          if(updated===c.updated){c.notify=false;db.persist()}
-        }catch{console.warn('Aviso Telegram pendente')}
-      }
-      const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
-      for(const u of updates){
-        if(u.update_id<db.telegramOffset)continue;
-        try{await receive(u)}catch{console.warn('Resposta Telegram não entregue. Consultar histórico antes de reenviar.')}
-        db.telegramOffset=u.update_id+1;
-        db.persist();
-      }
-    }catch{
-      console.warn('Falha no ciclo Telegram. Nova tentativa em 5 segundos.');
+      await pollOnce();
+    }catch(e){
+      console.warn('[Telegram] Ciclo interrompido: '+reason(e)+'. Nova tentativa em 5 segundos.');
       await new Promise(resolve=>setTimeout(resolve,5000));
     }
+  }
+}
+
+export async function pollOnce(){
+  expireSessions();
+  for(const c of db.botContacts.filter(c=>c.notify && c.chat && db.tenants.some(t=>t.id===c.tenant && t.ambiente===(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))).slice(0,10)){
+    const t=db.tenants.find(x=>x.id===c.tenant);
+    if(!t || t.ambiente!==(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))continue;
+    const updated=c.updated;
+    try{
+      await send(c.chat!,t.razao_social+' • '+c.status+(c.status==='ATIVO' && allowed(t.id,'TELEGRAM')?' • Já pode enviar XML. /start':''));
+      if(updated===c.updated){c.notify=false;db.persist()}
+    }catch{console.warn('Aviso Telegram pendente')}
+  }
+  const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
+  for(const u of updates){
+    if(u.update_id<db.telegramOffset)continue;
+    const start=u.message?.chat.type==='private' && u.message.text==='/start';
+    if(start)console.info('[Telegram] /start recebido em conversa privada');
+    try{
+      await receive(u);
+      if(start)console.info('[Telegram] Resposta ao /start aceita pelo Telegram');
+    }catch(e){console.warn('[Telegram] Resposta não entregue: '+reason(e)+'. Consultar histórico antes de reenviar.')}
+    db.telegramOffset=u.update_id+1;
+    db.persist();
   }
 }
