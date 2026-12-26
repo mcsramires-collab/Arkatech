@@ -5,7 +5,7 @@ import { labSectionStyle, labMuted } from './TestLabV2Panels';
 type Contact = {
   id:string; name:string; phone:string; tenant:string; company:string; cnpj:string; enabled:boolean;
 };
-const normalize=(s:string)=>s.toLowerCase().replace(/[^a-z0-9á-ú]/g,'');
+const normalize=(s:string)=>s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g,'');
 
 export function TestLabPhones(){
   const [token,setToken]=useState('');
@@ -22,9 +22,8 @@ export function TestLabPhones(){
     const result=await ApiClient.labPhones(key,selected);
     setBusy(false);
     if(result.status!=='sucesso' || !Array.isArray(result.contacts)){
-      setRows([]);
       setError(result.mensagem || 'Não foi possível consultar os pedidos.');
-      if(!selected){setToken('');void ApiClient.labLogout(key)}
+      if(!selected || result.codigo==='ERR-4001'){setRows([]);setToken('');void ApiClient.labLogout(key)}
       return;
     }
     setToken(key);
@@ -49,18 +48,18 @@ export function TestLabPhones(){
 
   return <section style={labSectionStyle}>
     <h2 style={{marginTop:0}}>Aprovar números</h2>
-    <p style={labMuted}>Telegram · Somente homologação. Confira a identidade do solicitante. A aprovação libera o envio de XML e a consulta de averbações da empresa selecionada.</p>
+    <p style={{...labMuted,marginBottom:18}}>Telegram · Somente homologação. Confira a identidade do solicitante. A aprovação libera o envio de XML e a consulta de averbações da empresa selecionada.</p>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {!token ? <form onSubmit={login} style={{display:'grid',gap:12,maxWidth:420}}>
       <strong>Entre com sua conta de ADM interno da Arckatech</strong>
-      <input className="form-control" aria-label="E-mail interno" placeholder="E-mail interno" name="email" type="email" autoComplete="username" required />
-      <input className="form-control" aria-label="Senha" placeholder="Senha" name="senha" type="password" autoComplete="current-password" required />
+      <input className="form-input" aria-label="E-mail interno" placeholder="E-mail interno" name="email" type="email" autoComplete="username" required />
+      <input className="form-input" aria-label="Senha" placeholder="Senha" name="senha" type="password" autoComplete="current-password" required />
       <button className="btn btn-primary" disabled={busy}>{busy?'Verificando…':'Ver solicitações'}</button>
     </form> : <>
       <div style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'center'}}>
         <strong>{rows.length} pendente(s)</strong>
-        <input className="form-control" style={{flex:1,minWidth:200}} aria-label="Buscar pedidos" placeholder="Nome, telefone, empresa ou CNPJ" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <input className="form-input" style={{flex:1,minWidth:200}} aria-label="Buscar pedidos" placeholder="Nome, telefone, empresa ou CNPJ" value={query} onChange={e=>setQuery(e.target.value)}/>
         <button className="btn btn-secondary" disabled={busy} onClick={()=>refresh(token)}>Atualizar</button>
         <button className="btn btn-secondary" disabled={busy} onClick={()=>{
           void ApiClient.labLogout(token);setToken('');setRows([]);setQuery('');setError('');setNotice('');
@@ -68,7 +67,7 @@ export function TestLabPhones(){
       </div>
       {!visible.length && !error && <p>{rows.length?'Nenhum resultado para essa busca.':'Nenhum pedido pendente. Após confirmar o CNPJ no Telegram, clique em Atualizar.'}</p>}
       {visible.length>0 && <div style={{overflowX:'auto',marginTop:16}}>
-        <table style={{width:'100%',textAlign:'left'}}>
+        <table className="custom-table">
           <thead><tr><th>Nome no Telegram</th><th>Telefone</th><th>Transportadora</th><th>CNPJ</th><th>Ação</th></tr></thead>
           <tbody>{visible.map(c=><tr key={c.id}>
             <td>{c.name}</td><td>+{c.phone}</td><td>{c.company}</td><td>{c.cnpj}</td>
