@@ -23,11 +23,18 @@ test('ADM inicial, senha temporária, troca e recuperação de uso único',async
         return {http:r.status,data:await r.json() as any};
       };
       const login=(email:string,senha:string)=>post('auth/backoffice-login',{email,senha});
-      db.internalUsers=[];
+      db.internalUsers=[{id:'seed',role:'ADM',nome:'Admin ARCKATECH',email:'admin@arckatech.com.br',
+        password_hash:'hash_placeholder',status:'ATIVO',created_at:new Date().toISOString()}];
+      process.env.ARCKATECH_ADMIN_PASSWORD='curta';
+      const warning=jest.spyOn(console,'warn').mockImplementation(()=>{});
+      try{bootstrapAdmin()}finally{warning.mockRestore()}
+      expect(db.internalUsers[0].email).toBe('admin@arckatech.com.br');
+      process.env.ARCKATECH_ADMIN_PASSWORD=senha;
       bootstrapAdmin();
       process.env.ARCKATECH_ADMIN_PASSWORD=secret();
       bootstrapAdmin();
       expect(db.internalUsers).toHaveLength(1);
+      expect(db.internalUsers[0].id).toBe("seed");
       const {data:{access_token:token}}=await login(email,senha);
       expect(token).toBeTruthy();
       const other={email:'second@example.test',nome:'Ana',role:'ADM'};

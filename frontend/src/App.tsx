@@ -749,6 +749,13 @@ export function App() {
           </div>
         </div>
 
+        {internal.token && <div style={{display:'grid',gap:8}}>
+          <small style={{overflowWrap:'anywhere'}}>{internal.email}</small>
+          <div style={{display:'flex',gap:6}}>
+            <button className="btn btn-secondary" onClick={internal.changePassword}>Alterar senha</button>
+            <button className="btn btn-secondary" onClick={internal.exit}>Sair</button>
+          </div>
+        </div>}
         <nav>
           <ul className="nav-menu">
             <li>

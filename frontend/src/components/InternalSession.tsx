@@ -1,7 +1,7 @@
 import React, {createContext,useContext,useState,useEffect} from 'react';
 import {ApiClient} from '../services/api';
 
-const Session=createContext({token:'',email:'',enter:(_key:string,_email:string,_seconds:number)=>{},exit:()=>{}});
+const Session=createContext({changePassword:()=>{},token:'',email:'',enter:(_key:string,_email:string,_seconds:number)=>{},exit:()=>{}});
 export const useInternal=()=>useContext(Session);
 const resetCode=window.location.hash.match(/^#adm-reset=([a-f0-9]{64})$/)?.[1];
 if(resetCode)window.history.replaceState(null,'',window.location.pathname+window.location.search);
@@ -19,13 +19,10 @@ export function InternalSession({children}:{children:React.ReactNode}){
     const timer=window.setTimeout(exit,Math.max(0,session.until-Date.now()));
     return ()=>window.clearTimeout(timer);
   },[session]);
-  return <Session.Provider value={{...session,exit,enter:(token,email,seconds)=>set({token,email,until:Date.now()+1000*(seconds||28800)})}}>
+  return <Session.Provider value={{...session,exit,changePassword:()=>setChange(true),enter:(token,email,seconds)=>set({token,email,until:Date.now()+1000*(seconds||28800)})}}>
     {reset ? <div style={{padding:32}}><InternalLogin code={reset} close={()=>setReset(undefined)}/></div> :
       change ? <div style={{padding:32}}><InternalLogin changing close={()=>setChange(false)}/></div> :
-      <>{children}{session.token && <div style={{position:'fixed',bottom:16,left:12,zIndex:30,display:'flex',gap:6}}>
-        <button className="btn btn-secondary" onClick={()=>setChange(true)}>Alterar senha</button>
-        <button className="btn btn-secondary" onClick={exit}>Sair</button>
-      </div>}</>}
+      children}
   </Session.Provider>;
 }
 

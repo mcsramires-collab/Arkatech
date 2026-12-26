@@ -380,3 +380,39 @@ test('Aprovar números filtra por CNPJ e confirma o vínculo correto',async({pag
   await expect(page.getByRole('cell',{name:'Expresso B'})).toBeVisible();
   await expect(page.getByRole('cell',{name:'Expresso A'})).toHaveCount(0);
 });
+
+test('ADM troca a senha temporária e reutiliza a sessão no laboratório',async({page})=>{
+  await mockApi(page);
+  let logins=0;
+  await page.route('**/api/v1/auth/backoffice-login',async r=>{
+    logins++;
+    await r.fulfill({json:logins===1?{trocar_senha:true,mensagem:'Troque a senha'}:
+      {usuario:{tipo:'ARCKATECH',papel:'ADM'},access_token:'token-teste',expires_in:600}});
+  });
+  await page.route('**/api/v1/auth/internal/password',r=>r.fulfill({json:{status:'sucesso',mensagem:'Senha atualizada'}}));
+  await page.route('**/api/v1/admin/test-lab/bot-contacts',async r=>{
+    expect(r.request().headers().authorization).toBe('Bearer token-teste');
+    await r.fulfill({json:{status:'sucesso',contacts:[]}});
+  });
+  await page.goto('/');
+  const click=(name:string)=>page.getByRole('button',{name,exact:true}).click();
+  await click('Visão Empresa (ADM)');
+  await page.getByLabel('E-mail interno').fill('usuario@example.test');
+  await page.getByLabel('Senha',{exact:true}).fill('temporaria-ficticia');
+  await click('Entrar');
+  await expect(page.getByLabel('Nova senha',{exact:true})).toBeVisible();
+  await page.getByLabel('Senha',{exact:true}).fill('temporaria-ficticia');
+  await page.getByLabel('Nova senha',{exact:true}).fill('nova-senha-ficticia');
+  await page.getByLabel('Confirmar nova senha').fill('nova-senha-ficticia');
+  await click('Salvar senha');
+  await click('Voltar ao login');
+  await page.getByLabel('Senha',{exact:true}).fill('nova-senha-ficticia');
+  await click('Entrar');
+  await expect(page.getByText('Criar Usuário',{exact:true})).toBeVisible();
+  await click('Laboratório de Testes');
+  await click('Aprovar números');
+  await expect(page.getByText(/Nenhum pedido pendente/)).toBeVisible();
+  expect(logins).toBe(2);
+  await click('Sair');
+  await expect(page.getByLabel('E-mail interno')).toBeVisible();
+});

@@ -11,7 +11,7 @@ const normalize=(s:string)=>s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/
 export function TestLabPhones(){
   const {token,exit}=useInternal();
   if(!token)return <InternalLogin lab/>;
-  return <Queue key={token} token={token} exit={exit}/>;
+  return <Queue token={token} exit={exit}/>;
 }
 
 function Queue({token,exit}:{token:string;exit:()=>void}){
