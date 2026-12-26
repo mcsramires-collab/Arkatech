@@ -7,13 +7,14 @@ import {
   FlaskConical,
   Grid,
   History,
+  Phone,
   ShieldCheck,
   XCircle
 } from 'lucide-react';
 
 import { ApiClient } from '../services/api';
 
-export type LabTab = 'overview' | 'studio' | 'coverage' | 'history' | 'regression';
+export type LabTab = 'overview' | 'studio' | 'coverage' | 'history' | 'regression' | 'phones';
 
 export interface LabCatalogFlag {
   key: string;
@@ -137,6 +138,7 @@ export function TestLabV2Navigation(props: {
     { key: 'studio', label: 'Studio de Cenários', icon: <FlaskConical size={16} /> },
     { key: 'coverage', label: 'Cobertura', icon: <Grid size={16} /> },
     { key: 'history', label: 'Execuções', icon: <History size={16} /> },
+    { key: 'phones', label: 'Aprovar números', icon: <Phone size={16} /> },
     { key: 'regression', label: 'Regressão Oficial', icon: <ShieldCheck size={16} /> }
   ];
 

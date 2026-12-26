@@ -23,6 +23,21 @@ export class ApiClient {
     }
   }
 
+  static labLogin(email:string, senha:string) {
+    return this.request('/api/v1/auth/backoffice-login', {method:'POST',body:JSON.stringify({email,senha})});
+  }
+
+  static labLogout(token:string) {
+    return this.request('/api/v1/auth/backoffice-logout', {method:'POST',headers:{Authorization:'Bearer '+token}});
+  }
+
+  static labPhones(token:string, selected?:{id:string;tenant:string;cnpj:string}) {
+    const body=selected ? {action:'approve',id:selected.id,tenant:selected.tenant,cnpj:selected.cnpj} : {action:'list'};
+    return this.request('/api/v1/admin/test-lab/bot-contacts', {
+      method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)
+    });
+  }
+
   // Dashboard & Stats
   static getDashboardStats() {
     return this.request('/api/v1/admin/dashboard-stats');

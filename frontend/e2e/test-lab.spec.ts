@@ -347,3 +347,36 @@ test('gate aprova execução completa dos cenários planejados', async ({ page }
   await page.getByRole('button', { name: 'Laboratório de Testes' }).click();
   await expect(page.getByText('P0 saudável')).toBeVisible();
 });
+
+test('Aprovar números filtra por CNPJ e confirma o vínculo correto',async({page})=>{
+  await mockApi(page);
+  await page.route('**/api/v1/auth/backoffice-login',r=>r.fulfill({json:{access_token:'demo'}}));
+  let approved=false;
+  await page.route('**/api/v1/admin/test-lab/bot-contacts',async r=>{
+    expect(r.request().headers().authorization).toBe('Bearer demo');
+    const body=r.request().postDataJSON();
+    if(body.action==='approve'){
+      expect(body).toEqual({action:'approve',id:'ca',tenant:'a',cnpj:'11111111000111'});
+      approved=true;
+    }
+    const contacts=[{id:'ca',tenant:'a',cnpj:'11111111000111',company:'Expresso A'},
+      {id:'cb',tenant:'b',cnpj:'22222222000122',company:'Expresso B'}]
+      .filter(c=>!approved || c.tenant!=='a').map(c=>({...c,name:'Ana',phone:'5511999998888',enabled:true}));
+    await r.fulfill({json:{status:'sucesso',contacts}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Laboratório de Testes'}).click();
+  await page.getByRole('button',{name:'Aprovar números'}).click();
+  await page.getByLabel('E-mail interno').fill('adm@example.test');
+  await page.getByLabel('Senha',{exact:true}).fill('teste');
+  await page.getByRole('button',{name:'Ver solicitações'}).click();
+  await page.getByLabel('Buscar pedidos').fill('11.111.111/0001-11');
+  await expect(page.getByRole('cell',{name:'Ana'})).toHaveCount(1);
+  await expect(page.getByText('+5511999998888')).toBeVisible();
+  page.once('dialog',async dialog=>{expect(dialog.message()).toContain('Expresso A');await dialog.accept()});
+  await page.getByRole('button',{name:'Aprovar',exact:true}).click();
+  await expect(page.getByText(/Número aprovado para Expresso A/)).toBeVisible();
+  await page.getByLabel('Buscar pedidos').fill('');
+  await expect(page.getByRole('cell',{name:'Expresso B'})).toBeVisible();
+  await expect(page.getByRole('cell',{name:'Expresso A'})).toHaveCount(0);
+});
