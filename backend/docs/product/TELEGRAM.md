@@ -100,3 +100,34 @@ Publicar primeiro o backend em homologação com um único processo da API e DAT
 O piloto usa getUpdates, XML de até 5 MiB e sessão em memória por 15 minutos. Ao expirar, compartilhar novamente o contato. /empresa inicia novo vínculo. /consultar abre busca. /cancelar descarta a escolha. O administrador de conta usa Usuários. Seguradora e corretora líder com apólice ativa usam Canais de envio no cadastro. O bloqueio é global para a empresa no processamento de XML pelo serviço de ingestão. Revisar fluxos legados diretos antes de ampliar o controle para todos os meios.
 
 Antes de produção, validar permissões finas dos operadores, reentrega de respostas após indisponibilidade, retenção de dados, múltiplas instâncias, migrações agendadas e atualização após confirmação externa. O piloto responde com o estado da rodada. A consulta permite acompanhar o processamento posterior. O WhatsApp existente não passa automaticamente pelo novo fluxo.
+
+## Experiência guiada (28/12/2026)
+
+Os controles ficam junto da mensagem, sem aplicativo externo. Em `@ArckatechHomologBot` (https://t.me/ArckatechHomologBot), envie /start e compartilhe o próprio contato pelo teclado de contato do Telegram.
+
+| Tela | Como utilizar |
+|---|---|
+| Menu | Toque em Enviar XML, Consultar averbação, Meus CNPJs ou Vincular outro CNPJ. |
+| Solicitar vínculo | Digite o CNPJ uma vez; confira razão social, CNPJ formatado e ambiente. Confirme ou corrija pelo botão. O pedido ainda depende de aceite. |
+| Meus CNPJs | Veja fichas com situação de autorização, pendência, recusa ou bloqueio. |
+| Envio | Anexe XML de até 5 MiB. Um destino fiscal válido é automático; com vários, marque cada empresa ou Todas as empresas, e confirme explicitamente o envio. |
+| Retorno | Cada tentativa mostra situação, empresa, CNPJ, ambiente, documento, apólice/ramo quando disponíveis, protocolo, número de averbação, data/hora de São Paulo e código. Homologação recebe aviso de simulação. Duplicidade não gera nova averbação. |
+| Consulta | Veja a última averbação bem-sucedida. Escolha uma empresa ou todas e selecione o filtro. |
+| Data e hora | Navegue entre meses, toque em um dia (ou Hoje/Ontem), consulte o dia inteiro ou escolha a hora. Se houver mais de cinco ocorrências na hora, escolha o minuto. Se persistir volume alto, refine pelo número de documento, averbação ou protocolo. |
+| Documento / averbação / protocolo | Selecione o filtro e digite apenas o identificador; não é necessário memorizar comandos. Últimos documentos oferece até cinco registros clicáveis. |
+| Outra consulta / cancelar | Retorne aos filtros ou ao menu. Comandos e respostas anteriores continuam disponíveis como alternativa. |
+
+A navegação usa botões inline e HTML escapado. Cores nativas (verde para confirmar, vermelho para cancelar, azul para ações principais) são exibidas conforme a versão do aplicativo Telegram. O calendário e a busca são nativos ao chat; não há formulário web ou Mini App. O número de documento/protocolo ainda precisa ser informado se o item não estiver entre os recentes. O botão de anexo do Telegram continua sendo o caminho para enviar XML.
+
+### Smoke de homologação após o deploy
+
+1. /start: conferir menu e compartilhamento do contato.
+2. Vincular outro CNPJ: conferir ficha; tocar Não e corrigir; tocar Sim com CNPJ válido. Aprovar no laboratório e conferir aviso e situação.
+3. Em Meus CNPJs, verificar autorizado/bloqueado. Repetir para segunda empresa.
+4. Enviar XML sintético com um único destino. Conferir ficha, protocolo, documento e aviso de simulação. Reenviar e conferir duplicidade.
+5. Enviar XML compatível com dois cadastros. Marcar uma empresa: confirmar que nada foi processado antes de Confirmar envio. Repetir marcando todas. Bloquear uma antes da confirmação e conferir que não recebe averbação.
+6. Consultar averbação, escolher empresa e pesquisar pelos três identificadores e pelo calendário. Conferir Hoje/Ontem, outra data, hora e minuto quando houver mais de cinco resultados.
+7. Em Últimos documentos, tocar no item para ver ficha. Voltar e tocar no botão antigo: deve informar menu expirado. Revogar vínculo entre lista e ficha: não deve devolver dados revogados.
+8. Confirmar que pendência e recusa jamais aparecem como sucesso e que teste jamais confirma cobertura real. Guardar evidências sem tokens ou dados fiscais pessoais.
+
+Não há nova variável de ambiente nem alteração de schema. Os botões são descartáveis, ligados ao chat e sessão de 15 minutos; após reinício/sessão vencida, /start e contato recuperam o menu. Consulta e envio consultam novamente a autorização e não aceitam IDs de outra empresa pelo callback. Nenhuma mensagem de notificação em segundo plano altera o teclado em andamento.
