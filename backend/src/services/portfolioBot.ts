@@ -158,7 +158,7 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
       return reply('Escolha a seguradora responsável.',[...insurers.slice(0,20).map(i=>[[i.name,'insurer:'+i.id]] as ActionRow),...back]);
     }
     if(action==='edit:client'){
-      s.editAction='EDITAR_CLIENTE';const ids=new Set(policies(a).filter(p=>p.tenant_id===s.client).map(p=>p.insurer_id));
+      s.editAction='EDITAR_CLIENTE';const ids=new Set(policies(a).filter(p=>p.tenant_id===s!.client).map(p=>p.insurer_id));
       return reply('Escolha a seguradora responsável.',[...portfolioInsurers(a).filter(i=>ids.has(i.id)).map(i=>[[i.name,'insurer:'+i.id]] as ActionRow),...back]);
     }
     if(action?.startsWith('insurer:')){
@@ -166,16 +166,16 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
       delete s.editAction;return draftScreen(a,s,d);
     }
     if(action==='edit:policy'){
-      const p=policies(a).find(p=>p.id===s.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');
+      const p=policies(a).find(p=>p.id===s!.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');
       return draftScreen(a,s,beginDraft(a,p.insurer_id,'EDITAR_APOLICE',p.id));
     }
     if(action==='coverages'){
-      const p=policies(a).find(p=>p.id===s.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');requireAccess(a,'coberturas',true);
+      const p=policies(a).find(p=>p.id===s!.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');requireAccess(a,'coberturas',true);
       const candidates=db.insurerCoverages.filter(c=>c.insurer_id===p.insurer_id&&(!c.ramo||c.ramo===p.ramo)&&(c.aplicar_todos_clientes||c.tenant_id===p.tenant_id));
       return reply('Selecione uma cobertura para ativar ou alterar.',[...candidates.slice(0,15).map(c=>[[c.titulo,'coverage:'+c.id]] as ActionRow),...back]);
     }
     if(action?.startsWith('coverage:')){
-      const p=policies(a).find(p=>p.id===s.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');
+      const p=policies(a).find(p=>p.id===s!.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');
       const cov=action.slice(9),v=db.policyCoverageValues.find(v=>v.policy_id===p.id&&v.insurer_coverage_id===cov);
       return draftScreen(a,s,beginDraft(a,p.insurer_id,v?'EDITAR_COBERTURA_ADICIONAL':'CRIAR_COBERTURA_ADICIONAL',v?.id||p.id,cov));
     }

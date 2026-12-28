@@ -146,7 +146,7 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
     }
   } else {
     cliente_novo = true;
-    const integrationCredentials = createClientCredentialsSync(ambiente+'_segurado');
+    const integrationCredentials = createClientCredentialsSync(ambiente==='teste'?'teste_segurado':'prod_segurado');
     tenant = {
       id: options.ambiente?uuidv4():`tenant_${cnpjLimpo}_${Date.now()}`,
       cnpj,

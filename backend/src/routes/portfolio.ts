@@ -20,7 +20,7 @@ portfolioRouter.use(backofficeAuthMiddleware);
 portfolioRouter.get('/overview',route((a,_req,res)=>{
   const links=db.portfolioLinks.filter(l=>l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente&&(l.userId===a.user.id||has(a,'usuarios',true))).map(l=>({id:l.id,status:l.status,own:l.userId===a.user.id,name:db.tenantUsers.find(u=>u.id===l.userId)?.nome,phone:l.phone,updated:l.updated}));
   return res.json({status:'sucesso',ambiente:a.tenant.ambiente,cnpj:a.tenant.cnpj,enabled:botEnabled(a),canManage:has(a,'usuarios',true),
-    canReport:has(a,'relatorios'),links,clients:has(a,'relatorios')||has(a,'clientes')?clients(a):[],favorites:has(a,'relatorios')?favorites(a):[],
+    canReport:has(a,'relatorios'),canApprove:a.role==='SEGURADORA'&&has(a,'delegacao_corretora',true),links,clients:has(a,'relatorios')||has(a,'clientes')?clients(a):[],favorites:has(a,'relatorios')?favorites(a):[],
     drafts:listDrafts(a),leaders:a.role==='SEGURADORA'?portfolioBrokers(a,a.owner).filter(b=>b.partner!=='ASSESSORIA'):[]});
 }));
 portfolioRouter.post('/pair',route((a,_req,res)=>res.json({status:'sucesso',code:issueCode(a),expires_in:600})));
