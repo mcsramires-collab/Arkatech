@@ -307,7 +307,7 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
       const lines=['📎 Documento de origem',d.document?.filename||'Nenhum documento anexado',
         'Compare os dados da ficha com o PDF enviado. O arquivo original fica disponível no portal para usuários autorizados.',
         ...(d.limits?.lmi!==undefined?['LMI: '+cash(d.limits.lmi)]:[]),...(d.limits?.lmg!==undefined?['LMG: '+cash(d.limits.lmg)]:[]),
-        ...(d.limits?.ambiguous!==undefined?['Limite não classificado: '+cash(d.limits.ambiguous)]:[]),...(d.suggestions||[]).map(v=>'• '+v)];
+        ...(d.limits?.ambiguous!==undefined?['Limite não classificado: '+cash(d.limits.ambiguous)]:[]),...(d.suggestions||[]).filter(v=>!/^LMI identificado no PDF:|^LMG identificado no PDF:|^Limite detectado sem tipo confirmado:/.test(v)).map(v=>'• '+v)];
       return reply(lines.join('\n'),backDraft(d));
     }
     if(action==='pending'){

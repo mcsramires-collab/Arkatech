@@ -179,7 +179,11 @@ export async function analyzeDraft(a:PortfolioActor,id:string,filename:string,bu
     ambiguous:!extracted.fields.lmi&&!extracted.fields.lmg?extracted.fields.lmi_lmg?.value:undefined};
   delete d.fields.lmi;
   if(extracted.type==='PROPOSTA'&&!fields.numero_apolice)delete d.fields.numero_apolice;
+  const formatted=(n:number)=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   d.suggestions=[...extracted.warnings,
+    ...(d.limits.lmi!==undefined?['LMI identificado no PDF: '+formatted(d.limits.lmi)+'. Confira e confirme o campo LMI.']:[]),
+    ...(d.limits.lmg!==undefined?['LMG identificado no PDF: '+formatted(d.limits.lmg)+'. Não equivale ao LMI.']:[]),
+    ...(d.limits.ambiguous!==undefined?['Limite detectado sem tipo confirmado: '+formatted(d.limits.ambiguous)+'. Revise o documento.']:[]),
     ...(extracted.type==='PROPOSTA'?['Proposta não é uma apólice emitida; confira o número definitivo.']:[]),
     ...(d.limits.lmg!==undefined&&d.limits.lmi===undefined?['Foi identificado LMG, não LMI. Confirme o limite de indenização separadamente.']:[]),
     ...(extracted.fields.cnpjs_adicionais?['Há outros CNPJs no documento (por exemplo, corretora e seguradora). Nenhum foi vinculado automaticamente.']:[]),
