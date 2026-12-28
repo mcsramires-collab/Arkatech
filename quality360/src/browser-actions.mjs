@@ -70,6 +70,10 @@ export async function activationAction(p,c,t){
     await p.locator('#senha').fill(t.password);
     await p.getByRole('button',{name:'Entrar',exact:true}).click();
     await p.waitForURL(u=>u.origin===c.portal&&u.pathname==='/',{timeout:30000});
+    // A SPA can update the route before the authenticated UI is rendered.
+    await p.locator('#email').waitFor({state:'hidden'});
+    await p.locator('#senha').waitFor({state:'hidden'});
+    if(new URL(p.url()).origin!==c.portal||new URL(p.url()).pathname!=='/')throw err('activation_login');
   });
 }
 export async function performBrowserTask(c,task){
