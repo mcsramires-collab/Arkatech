@@ -2,7 +2,12 @@ import { dbStore } from './dbStore';
 import { aplicarAcaoDelegada } from './delegatedActions';
 
 describe('delegatedActions - criar cliente', () => {
+  const originalInsurers=dbStore.insurers;
+  const originalBrokers=dbStore.brokers;
   beforeEach(() => {
+    // Fixtures now model the required registered insurer and lead broker.
+    dbStore.insurers=[{id:'ins-1',cnpj:'11111111000111',nome:'Seguradora Teste',created_at:'2026-01-01'}];
+    dbStore.brokers=[{id:'brk-1',cnpj:'22222222000122',nome:'Corretora Teste',partner_type:'CORRETORA',created_at:'2026-01-01'}];
     dbStore.tenants = [];
     dbStore.policies = [];
     dbStore.activationTokens = [];
@@ -10,6 +15,8 @@ describe('delegatedActions - criar cliente', () => {
   });
 
   afterEach(() => {
+    dbStore.insurers=originalInsurers;
+    dbStore.brokers=originalBrokers;
     dbStore.tenants = [];
     dbStore.policies = [];
     dbStore.activationTokens = [];
@@ -52,6 +59,7 @@ describe('delegatedActions - criar cliente', () => {
     });
 
     expect(result.ok).toBe(false);
+    if(!result.ok)expect(result.mensagem).toContain('tipo_operacao');
     expect(dbStore.tenants).toHaveLength(0);
     expect(dbStore.policies).toHaveLength(0);
   });
