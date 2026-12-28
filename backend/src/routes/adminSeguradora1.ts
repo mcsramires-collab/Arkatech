@@ -1,3 +1,4 @@
+import { quality360Stage } from './quality360Target';
 import { normalizeRamo } from '../utils/ramo';
 import { normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
 import { createClientCredentials } from '../utils/clientCredentials';
@@ -216,6 +217,12 @@ router.post('/insurer-clients', requirePermission('clientes', 'editar'), async (
       mensagem: 'CNPJ inválido. O CNPJ deve ter 14 posições e aceitar letras de A a Z nas 12 primeiras posições.'
     });
   }
+  // Em uma implantação dedicada Quality 360, nunca criar segurado de produção.
+  // Se a instalação estiver inconsistente, falhar fechado, sem fallback para produção.
+  const qualityMode = process.env.QUALITY360_HOMOLOGATION === 'true';
+  if (qualityMode && !quality360Stage()) {
+    return res.status(503).json({ status: 'erro', mensagem: 'Ambiente Quality 360 não isolado.' });
+  }
   let tenant = dbStore.tenants.find((t) => normalizeCnpj(t.cnpj) === cnpjLimpo);
   let clienteNovo = false;
 
@@ -249,13 +256,13 @@ router.post('/insurer-clients', requirePermission('clientes', 'editar'), async (
   } else {
     // Cliente novo — cria o tenant
     clienteNovo = true;
-    const integrationCredentials = await createClientCredentials('prod_segurado');
+    const integrationCredentials = await createClientCredentials(qualityMode ? 'teste' : 'prod_segurado');
     tenant = {
       id: `tenant_${cnpjLimpo}_${Date.now()}`,
       cnpj,
       razao_social,
       status: 'ATIVO',
-      ambiente: 'producao',
+      ambiente: qualityMode ? 'teste' : 'producao',
       client_id: integrationCredentials.client_id,
       client_secret_hash: integrationCredentials.client_secret_hash,
       role: 'TRANSPORTADOR',
@@ -845,3 +852,4 @@ router.delete('/delegation-exceptions/:id', requirePermission('delegacao_correto
 
 
 export default router;
+

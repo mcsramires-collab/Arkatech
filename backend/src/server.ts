@@ -29,6 +29,7 @@ import whatsappIntegrationRoutes from './routes/whatsappIntegration';
 import { internalApiKeyMiddleware } from './middleware/internalApiKeyMiddleware';
 import { backofficeOrInternalKeyMiddleware } from './middleware/backofficeOrInternalKeyMiddleware';
 import { onboardingMigrationReconcileMiddleware } from './middleware/onboardingMigrationReconcileMiddleware';
+import { quality360Target } from './routes/quality360Target';
 import { onboardingMigrationDueMiddleware } from './middleware/onboardingMigrationDueMiddleware';
 
 dotenv.config();
@@ -49,6 +50,8 @@ app.get('/health', (req, res) => {
     timestamp: new Date().toISOString()
   });
 });
+
+app.use(quality360Target);
 
 // Rotas da Aplicação
 app.use('/api/v1',channelRouter);
@@ -113,4 +116,5 @@ if (require.main === module) {
 }
 
 export default app;
+
 

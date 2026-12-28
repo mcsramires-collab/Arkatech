@@ -1,0 +1,11 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Arckatech Quality 360</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><div class="brand"><span class="logo">A</span><div><strong>ARCKATECH</strong><small>QUALITY 360</small></div></div><span class="env">HOMOLOGAÇÃO</span></header>
+<main>
+<section id="auth" class="card auth"><h1>Central de qualidade</h1><p>Identifique-se com a credencial exclusiva do painel.</p><form id="login"><label for="token">Token de acesso</label><input id="token" type="password" autocomplete="off" required><button>Entrar</button></form><p id="auth-error" role="alert"></p></section>
+<div id="app" hidden>
+<div class="heading"><div><p class="eyebrow">CONTROLE DE QUALIDADE</p><h1>Jornadas de homologação</h1><p>Execute cenários e confira os resultados observados de ponta a ponta.</p></div><button id="logout" class="secondary">Sair</button></div>
+<section class="metrics" id="metrics" aria-label="Resumo de execuções"></section>
+<section class="grid"><div class="card"><h2>Nova execução</h2><p>Descreva o que quer testar e revise os resultados esperados antes de iniciar.</p><form id="planner"><textarea id="prompt" rows="3" placeholder="Ex.: testar a averbação pelo Telegram, uma recusa de CNPJ e o LMI"></textarea><button class="secondary">Montar plano</button></form><div class="actions"><button id="smoke" class="secondary">Smoke</button><button id="full" class="secondary">Regressão completa</button><button id="clear" class="secondary">Limpar</button></div><div id="catalog"></div><button id="enqueue">Executar selecionados</button><p id="notice" role="status"></p></div>
+<div class="card"><h2>Conexões</h2><div id="connections"></div><h2>Histórico</h2><div id="runs"></div></div></section>
+<section class="card" id="detail" hidden><div class="heading"><h2>Detalhes da rodada</h2><div class="actions"><button id="cancel" class="secondary">Interromper</button><button id="export" class="secondary">Exportar CSV</button></div></div><div id="results"></div></section>
+</div></main><script src="/app.js" defer></script></body></html>
