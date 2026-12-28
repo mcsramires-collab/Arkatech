@@ -42,10 +42,10 @@ export async function invitation(c,email,since) {
   }catch(e){if(e.message==='Convite não localizado no IMAP dentro de 120 segundos')throw e;throw new Failure('Falha de acesso ou leitura da caixa IMAP');}
   finally{await client.logout().catch(()=>client.close());}
 }
-async function browserTask(c,task,shot){
-  need(c.browser&&c.portal,'Navegador ou portal não configurado');
+export async function browserTask(c,task,shot){
+  need(c.browser&&(task.kind.startsWith('insurer-')?c.insurerPortal:c.portal),'Navegador ou portal não configurado');
   let png;
-  try{png=c.browserRemote?await bridge.submit({...task,portal:c.portal,api:c.api}):await performBrowserTask(c,task);}
+  try{png=c.browserRemote?await bridge.submit({...task,portal:c.portal,api:c.api,insurerPortal:c.insurerPortal}):await performBrowserTask(c,{...task,insurerPortal:c.insurerPortal});}
   catch(e){throw e instanceof BrowserTaskError?resultError(e.code):e;}
   writeFileSync(shot,png,{mode:0o600});
 }

@@ -20,7 +20,7 @@ while(!stopping){
     if(!connected){console.log('Conexão ao Quality 360 confirmada.');connected=true;}
     if(task){
       let result;
-      try{if(task.portal!==c.portal||task.api!==c.api)throw new BrowserTaskError('config');const png=await performBrowserTask(c,task);result={id:task.id,status:'ok',png:png.toString('base64')};}
+      try{if(task.portal!==c.portal||task.api!==c.api||(task.kind.startsWith('insurer-')&&task.insurerPortal!==c.insurerPortal))throw new BrowserTaskError('config');const png=await performBrowserTask(c,task);result={id:task.id,status:'ok',png:png.toString('base64')};}
       catch(e){result={id:task.id,status:'error',code:e instanceof BrowserTaskError?e.code:'navigation'};console.warn('Tarefa não concluída: '+result.code);}
       // Nunca repita a execução de uma tarefa após falha de conexão.
       await call('complete',result);

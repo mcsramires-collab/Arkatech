@@ -39,7 +39,7 @@ const server=http.createServer(async(req,res)=>{
       return bridge.complete(b)?json(res,200,{ok:true}):json(res,409,{error:'Tarefa expirada ou resultado inválido'});
     }
     if(!equal(req.headers.authorization,'Bearer '+c.adminToken))return json(res,401,{error:'Não autorizado'});
-    if(method==='GET'&&p==='/api/catalog')return json(res,200,{catalog,configured:{api:!!(c.api&&c.targetKey&&c.targetEnabled),portal:!!c.portal,m2m:!!(c.m2mId&&c.m2mSecret&&c.m2mCnpj),mail:!!(c.imapHost&&c.imapUser&&c.imapPassword&&c.emailTemplate&&c.mailFrom),telegram:!!(c.tgSession&&c.tgBot&&c.tgApiId&&c.tgApiHash),insurer:!!(c.insurerEmail&&c.insurerPassword&&c.insurerId&&c.brokerId),schedule:c.schedule}});
+    if(method==='GET'&&p==='/api/catalog')return json(res,200,{catalog,configured:{api:!!(c.api&&c.targetKey&&c.targetEnabled),portal:!!c.portal,insurerPortal:!!c.insurerPortal,m2m:!!(c.m2mId&&c.m2mSecret&&c.m2mCnpj),mail:!!(c.imapHost&&c.imapUser&&c.imapPassword&&c.emailTemplate&&c.mailFrom),telegram:!!(c.tgSession&&c.tgBot&&c.tgApiId&&c.tgApiHash),insurer:!!(c.insurerEmail&&c.insurerPassword&&c.insurerId&&c.brokerId),schedule:c.schedule,uiSchedule:c.schedule&&c.scheduleUi}});
     if(method==='POST'&&p==='/api/plan'){const b=await body(req);return json(res,200,{ids:plan(b.text)});}
     if(method==='GET'&&p==='/api/runs')return json(res,200,store.list());
     if(method==='POST'&&p==='/api/runs'){const b=await body(req);return json(res,202,{id:store.enqueue(b.ids,'panel')});}
@@ -58,7 +58,7 @@ let busy=false,stopping=false;
 async function tick(){
   if(busy||stopping)return;busy=true;
   try{
-    if(c.schedule){const slot=scheduleSlot();if(slot)try{store.enqueue(slot.ids,'schedule',slot.key);}catch{}}
+    if(c.schedule){const slot=scheduleSlot(undefined,c.scheduleUi);if(slot)try{store.enqueue(slot.ids,'schedule',slot.key);}catch{}}
     store.prune();
     const run=store.claim();if(run){try{await execute(c,store,run);}catch{store.finish(run.id,'INTERRUPTED',store.get(run.id)?.results||[]);}}
   }finally{busy=false;}

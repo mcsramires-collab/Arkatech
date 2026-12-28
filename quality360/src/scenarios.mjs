@@ -1,6 +1,6 @@
 import {need,check,guard,success,request,safeCode,Blocked,Failure} from './config.mjs';
 import {identity,cte,cancelXml} from './fixtures.mjs';
-import {invitation,activate,portalSmoke} from './mail-browser.mjs';
+import {invitation,activate,portalSmoke,browserTask} from './mail-browser.mjs';
 import {telegramJourney} from './telegram.mjs';
 import {join} from 'node:path';
 const RCV_CONFIG={
@@ -15,7 +15,7 @@ const RCV_CONFIG={
 const api='/api/v1';
 const admin=api+'/admin';
 export function suite(c,runId,dir,step) {
-  let account,actor,accountError,attempted=false;
+  let account,actor,accountError,attempted=false,uiAccount,uiAttempted=false;
   const accounts=[];
   const action=async(path,body,token,method='POST')=>success(c,path,{method,token,body});
   async function loginInsurer(){
@@ -93,10 +93,118 @@ export function suite(c,runId,dir,step) {
     check(r.data.status==='erro'&&r.data.codigo===code,'Esperado recusa '+code+', obtido '+safeCode(r.data.codigo));
     check(!(await list(a)).some(x=>x.chave_documento===doc.key&&x.status==='SUCESSO'),'Documento recusado consta como sucesso');
   }
+  // UI targets are limited to synthetic fixtures proven in the attested API. Never use
+  // data from an existing customer or accept a portal-generated ID without API verification.
+  const anchor=a=>({id:a.id,cnpj:a.cnpj,name:a.name});
+  const uiNeed=()=>need(c.insurerPortal&&c.browser,'Configure QUALITY_INSURER_PORTAL_URL no Quality 360 e no navegador');
+  const ui=async(kind,payload,file)=>{
+    uiNeed();await guard(c);
+    if(kind!=='insurer-smoke')await loginInsurer();
+    await browserTask(c,{kind,...(kind==='insurer-smoke'?{}:{email:c.insurerEmail,password:c.insurerPassword}),...payload},join(dir,file+'.png'));
+  };
+  const policyNumber=(a,ramo)=>'Q360-'+a.name.slice(9)+'-'+ramo;
+  const policyUi=(a,ramo)=>({number:policyNumber(a,ramo),branch:ramo,brokerId:c.brokerId,start:new Date(Date.now()-86400000).toISOString().slice(0,10),end:new Date(Date.now()+86400000*30).toISOString().slice(0,10)});
+  async function verifyUiPolicy(a,x){
+    const {policies}=await success(c,admin+'/policies',{token:await loginInsurer()});
+    const found=policies?.filter(p=>p.tenant_id===a.id&&p.ramo===x.branch&&p.numero_apolice===x.number&&p.broker_id===c.brokerId&&p.insurer_id===c.insurerId&&Number(p.lmi)===100000&&p.status==='ATIVA'&&p.vigencia_inicio?.slice(0,10)===x.start&&p.vigencia_fim?.slice(0,10)===x.end)||[];
+    check(found.length===1,'Apólice preenchida na interface não foi confirmada na API com ramo, corretora, seguradora, LMG e vigência esperados');
+    a.policies[x.branch]=found[0].id;return found[0];
+  }
+  async function getUIAccount(){
+    if(uiAccount)return uiAccount;
+    if(uiAttempted)throw new Blocked('Cadastro visual anterior não confirmado; verifique o resultado antes de nova rodada');
+    uiNeed();uiAttempted=true;
+    const baseline=await getAccount(); // proves portal BFF is pointed at this exact synthetic tenant
+    const token=await loginInsurer(),a=identity(c,runId),x=policyUi(a,'RCTRC');
+    a.policies={};
+    check(/^\S+@\S+\.\S+$/.test(a.email)&&!a.email.includes('{'),'Template de e-mail inválido');
+    const lookup=await success(c,admin+'/tenants/lookup?cnpj='+a.cnpj,{token});
+    check(lookup.encontrado===false,'CNPJ sintético já existente: execute nova rodada');
+    const d=await success(c,admin+'/brokers',{token});
+    const broker=d.brokers?.find(b=>b.id===c.brokerId);
+    need(broker?.cnpj&&broker.partner_type!=='ASSESSORIA','Corretora líder real de homologação não localizada');
+    const since=Date.now();
+    let uiError;
+    try{await ui('insurer-create',{anchor:anchor(baseline),fixture:{name:a.name,cnpj:a.cnpj,email:a.email},policy:x,brokerCnpj:broker.cnpj},'seguradora-cadastro');}catch(e){uiError=e;}
+    const list=await success(c,admin+'/tenants',{token});
+    const t=list.tenants?.find(t=>t.id?.startsWith('tenant_'+a.cnpj+'_')&&t.cnpj?.replace(/\D/g,'')===a.cnpj&&t.razao_social===a.name&&t.ambiente==='teste');
+    if(t){a.id=t.id;accounts.push(a);}
+    if(uiError)throw uiError;
+    check(t&&t.contato_email===a.email,'Cadastro visual não confirmado na API de teste');
+    await verifyUiPolicy(a,x);step('Cadastro e apólice RCTR-C criados pelo formulário real e confirmados na API');
+    const link=await invitation(c,a.email,since);step('Convite do cadastro visual recebido pelo IMAP');
+    await activate(c,link,a,join(dir,'seguradora-cadastro-ativado.png'));
+    const auth=await action(api+'/auth/portal-login',{email:a.email,senha:a.password});
+    const company=auth.empresas?.find(e=>e.tenant_id===a.id&&e.conta_ativada&&e.papel==='Admin');
+    check(company?.access_token,'Cadastro visual não retornou vínculo ADM ativo');a.token=company.access_token;
+    const visible=await success(c,api+'/tenant/policies',{token:a.token});
+    check(visible.policies?.some(p=>p.id===a.policies.RCTRC),'Apólice do cadastro visual não está visível ao segurado');
+    step('Ativação e login no Cargo Portal realizados com a apólice correta');
+    return uiAccount=a;
+  }
+  async function addUIPolicy(ramo){
+    const a=await getUIAccount();
+    if(a.policies[ramo])throw new Blocked('Apólice já criada nesta rodada');
+    const x=policyUi(a,ramo);
+    await ui('insurer-policy',{anchor:anchor(a),policy:x},'seguradora-apolice-'+ramo.toLowerCase());
+    await verifyUiPolicy(a,x);
+    step('Apólice '+ramo+' criada pela interface; ID e condições confirmados pela API');
+  }
+  async function uiChannel(){
+    const a=await getUIAccount();
+    await ui('insurer-channel',{anchor:anchor(a),blocked:true},'seguradora-canal-bloqueado');
+    try{await rejected(a,cte(a.cnpj),'CHANNEL_BLOCKED');step('Bloqueio visual efetivo no motor de averbação');}
+    finally{await ui('insurer-channel',{anchor:anchor(a),blocked:false},'seguradora-canal-liberado');}
+    await accepted(a,cte(a.cnpj));
+  }
+  async function uiSuspension(){
+    const a=await getUIAccount(),policyNumberUI=policyNumber(a,'RCTRC');
+    await ui('insurer-suspension',{anchor:anchor(a),policyNumber:policyNumberUI,blocked:true},'seguradora-suspensa');
+    try{await rejected(a,cte(a.cnpj),'ERR-4017');step('Suspensão realizada na interface bloqueou a averbação');}
+    finally{await ui('insurer-suspension',{anchor:anchor(a),policyNumber:policyNumberUI,blocked:false},'seguradora-reativada');}
+    await accepted(a,cte(a.cnpj));
+  }
+  async function uiReport(recused=false){
+    const a=await getUIAccount(),doc=cte(a.cnpj,recused?200000:1500);
+    if(recused){
+      // Use LMI of the known synthetic policy; require actual persisted refusal for UI test.
+      await settings(a,'RCTRC',{'regras:estrategia-lmg':'exigir-codigo'});
+      await rejected(a,doc,'ERR-4010');
+    }else await accepted(a,doc);
+    const d=await success(c,admin+'/insurer-averbacoes?tenant_id='+encodeURIComponent(a.id)+'&page_size=200',{token:await loginInsurer()});
+    const row=d.averbacoes?.find(r=>r.chave_documento===doc.key&&r.status===(recused?'ERRO':'SUCESSO'));
+    check(row,'Documento esperado não localizado na carteira da seguradora');
+    await ui('insurer-report',{anchor:anchor(a),document:String(row.numero_averbacao??row.chave_documento),filter:recused?'Recusada':'Averbada'},recused?'seguradora-consulta-recusada':'seguradora-consulta-averbada');
+    step('Registro exato da API localizado na consulta visual filtrada pelo segurado e status');
+  }
+  async function cargoReport(recused=false){
+    const a=await getAccount(),doc=cte(a.cnpj,recused?200000:1500);
+    if(recused){await settings(a,'RCTRC',{'regras:estrategia-lmg':'exigir-codigo'});await rejected(a,doc,'ERR-4010');}
+    else await accepted(a,doc);
+    const rows=await list(a);
+    const row=rows.find(r=>r.chave_documento===doc.key&&r.status===(recused?'ERRO':'SUCESSO'));
+    check(row&&row.numero_documento!=null,'Registro esperado não encontrado na API do segurado');
+    const reason=row.explicacao_nao_tecnica??row.mensagem_resposta;
+    if(recused)check(typeof reason==='string'&&reason.length>0,'Recusa sem motivo retornado pela API');
+    await guard(c);
+    await browserTask(c,{kind:recused?'cargo-refusal':'cargo-report',email:a.email,password:a.password,key:doc.key,document:String(row.numero_documento),...(recused?{reason}:{})},join(dir,recused?'cargo-consulta-recusada.png':'cargo-consulta-averbada.png'));
+    step('Documento encontrado na interface autenticada do segurado, com o resultado da API');
+  }
   const handlers={
     health:async()=>{await guard(c);const r=await request(c,'/health');check(r.http===200&&r.data.status==='ONLINE','Health não respondeu ONLINE');step('API disponível e homologação atestada');},
     portal:async()=>{await portalSmoke(c,join(dir,'portal-login.png'));step('Formulário de login encontrado');},
     activation:async()=>{await getAccount();},
+    'insurer-smoke':async()=>{await ui('insurer-smoke',{},'seguradora-login');step('Formulário corporativo encontrado');},
+    'insurer-login':async()=>{await ui('insurer-login',{},'seguradora-autenticada');step('Login corporativo real; abriu Consultar Segurados');},
+    'insurer-create':async()=>{await getUIAccount();},
+    'insurer-policy-55':async()=>{await addUIPolicy('RCDC');},
+    'insurer-policy-59':async()=>{await addUIPolicy('RCV');},
+    'insurer-channel':uiChannel,
+    'insurer-suspension':uiSuspension,
+    'insurer-report':async()=>{await uiReport();},
+    'insurer-refusal':async()=>{await uiReport(true);},
+    'cargo-report':async()=>{await cargoReport();},
+    'cargo-refusal':async()=>{await cargoReport(true);},
     m2m:async()=>{
       need(c.m2mId&&c.m2mSecret&&/^\d{14}$/.test(c.m2mCnpj||''),'Credenciais M2M de um segurado sintético não configuradas');
       const d=await action(api+'/auth/token',{client_id:c.m2mId,client_secret:c.m2mSecret});

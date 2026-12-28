@@ -59,3 +59,6 @@ jobs:
       - name: Chromium sandbox smoke (no external target)
         run: |
           docker compose -f docker-compose.browser.yml run --rm --no-deps browser node --input-type=module -e 'import {chromium} from "playwright"; const b=await chromium.launch({headless:true,chromiumSandbox:true,timeout:15000}); try {const p=await b.newPage();await p.setContent("<h1>Sandbox OK</h1>");if(await p.locator("h1").innerText()!=="Sandbox OK")throw Error("Smoke failed");} finally {await b.close();}'
+      - name: Browser UI contract and missing-anchor guard (synthetic fixture)
+        run: |
+          docker compose -f docker-compose.browser.yml run -T --rm --no-deps browser node --input-type=module < scripts/insurer-browser-smoke.mjs

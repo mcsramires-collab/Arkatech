@@ -11,7 +11,7 @@ export function config(e=process.env) {
     return u.origin;
   };
   const c={
-    api:origin('QUALITY_API_URL'), portal:origin('QUALITY_PORTAL_URL'),
+    api:origin('QUALITY_API_URL'), portal:origin('QUALITY_PORTAL_URL'), insurerPortal:origin('QUALITY_INSURER_PORTAL_URL'),
     targetKey:e.QUALITY360_TARGET_KEY, adminToken:e.QUALITY_DASHBOARD_TOKEN,
     insurerEmail:e.QUALITY_INSURER_EMAIL, insurerPassword:e.QUALITY_INSURER_PASSWORD,
     brokerId:e.QUALITY_BROKER_ID, insurerId:e.QUALITY_INSURER_ID,
@@ -21,7 +21,7 @@ export function config(e=process.env) {
     tgApiId:Number(e.QUALITY_TELEGRAM_API_ID), tgApiHash:e.QUALITY_TELEGRAM_API_HASH,
     tgSession:e.QUALITY_TELEGRAM_SESSION, tgBot:e.QUALITY_TELEGRAM_TARGET,
     controlToken:e.QUALITY_CONTROL_BOT_TOKEN, controlChats:(e.QUALITY_CONTROL_CHAT_IDS||'').split(',').map(s=>s.trim()).filter(x=>/^\d+$/.test(x)),
-    dir:e.QUALITY_DATA_DIR||'./data', schedule:e.QUALITY_SCHEDULE==='true',
+    dir:e.QUALITY_DATA_DIR||'./data', schedule:e.QUALITY_SCHEDULE==='true', scheduleUi:e.QUALITY_UI_SCHEDULE==='true',
     targetEnabled:e.QUALITY_TARGET_ENABLED==='true', port:Number(e.PORT||3000),
     browser:e.QUALITY_BROWSER!=='false', browserRemote:e.QUALITY_BROWSER_REMOTE==='true',
     browserWorkerToken:e.QUALITY_BROWSER_WORKER_TOKEN, browserControl:origin('QUALITY_BROWSER_CONTROL_URL')
