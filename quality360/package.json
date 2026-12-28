@@ -1,0 +1,20 @@
+{
+  "name": "arckatech-quality360",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test",
+    "telegram:login": "node src/telegram-login.mjs"
+  },
+  "dependencies": {
+    "imapflow": "1.2.10",
+    "mailparser": "3.9.4",
+    "playwright": "1.58.2",
+    "teleproto": "1.237.1"
+  }
+}

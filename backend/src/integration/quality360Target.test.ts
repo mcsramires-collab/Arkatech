@@ -1,0 +1,67 @@
+import app from '../server';
+import { dbStore } from '../services/dbStore';
+import { AddressInfo } from 'net';
+import { quality360Stage } from '../routes/quality360Target';
+
+test('Quality360 somente atesta ambiente dedicado, chave correta e nenhuma transportadora de produção', async () => {
+  await dbStore.runTestLabEphemeral(async () => {
+    const saved={...process.env};
+    const server=app.listen(0,'127.0.0.1');
+    await new Promise<void>(resolve=>server.once('listening',resolve));
+    const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/quality360-target';
+    const key='test-only-'+ 'a'.repeat(40);
+    try {
+      process.env.QUALITY360_HOMOLOGATION='true';
+      process.env.QUALITY360_TARGET_KEY=key;
+      process.env.TELEGRAM_ENV='teste';
+      dbStore.tenants=[];
+      expect(quality360Stage()).toBe(true);
+      expect((await fetch(url)).status).toBe(404);
+      expect((await fetch(url,{headers:{'x-quality360-target-key':'wrong'}})).status).toBe(404);
+      const request=()=>fetch(url,{headers:{'x-quality360-target-key':key}});
+      const ok=await request();expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({protocol:1,environment:'teste',isolated:true});
+      dbStore.tenants.push({role:'TRANSPORTADOR',ambiente:'producao'} as any);
+      expect((await request()).status).toBe(404);
+      dbStore.tenants=[];
+      process.env.TELEGRAM_ENV='producao';
+      expect((await request()).status).toBe(404);
+      process.env.TELEGRAM_ENV='teste';
+      delete process.env.QUALITY360_HOMOLOGATION;
+      expect((await request()).status).toBe(404);
+    } finally { server.closeAllConnections(); server.close(); process.env=saved; }
+  });
+});
+
+test('criação via seguradora usa teste apenas quando a instância Quality360 está habilitada', async () => {
+  await dbStore.runTestLabEphemeral(async () => {
+    const saved={...process.env};
+    const server=app.listen(0,'127.0.0.1');
+    await new Promise<void>(resolve=>server.once('listening',resolve));
+    const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/v1/admin/insurer-clients';
+    const internal='test-only-'+ 'b'.repeat(40);
+    const create=(cnpj:string)=>fetch(url,{method:'POST',headers:{'content-type':'application/json','x-internal-api-key':internal},body:JSON.stringify({cnpj,razao_social:'Quality360 local',insurer_id:'q-insurer',broker_id:'q-broker',ramo:'RCTRC',numero_apolice:'Q360'})});
+    try {
+      process.env.QUALITY360_HOMOLOGATION='true';
+      process.env.QUALITY360_TARGET_KEY='test-only-'+ 'a'.repeat(40);
+      process.env.TELEGRAM_ENV='teste';
+      process.env.INTERNAL_API_KEY=internal;
+      dbStore.tenants=[];
+      dbStore.policies=[];
+      dbStore.insurers=[{id:'q-insurer',nome:'Q360'} as any];
+      dbStore.brokers=[{id:'q-broker',nome:'Q360'} as any];
+      const res=await create('00000000000001');
+      expect(res.status).toBe(200);
+      const created=await res.json() as any;
+      expect(created.tenant.ambiente).toBe('teste');
+      expect(created.convite.enviado).toBe(false); // nenhum destinatário real
+      process.env.TELEGRAM_ENV='producao';
+      expect((await create('00000000000002')).status).toBe(503);
+      expect(dbStore.tenants).toHaveLength(1);
+      delete process.env.QUALITY360_HOMOLOGATION;
+      const normal=await create('00000000000003');
+      expect(normal.status).toBe(200);
+      expect((await normal.json() as any).tenant.ambiente).toBe('producao');
+    } finally { server.closeAllConnections(); server.close(); process.env=saved; }
+  });
+});

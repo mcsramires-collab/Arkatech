@@ -1,0 +1,44 @@
+name: Quality 360
+on:
+  pull_request:
+    paths:
+      - 'quality360/**'
+      - 'backend/src/routes/quality360Target.ts'
+      - 'backend/src/routes/adminSeguradora1.ts'
+      - 'backend/src/server.ts'
+      - '.github/workflows/quality360.yml'
+  push:
+    branches: [main]
+    paths: ['quality360/**', '.github/workflows/quality360.yml']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: quality360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: quality360/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: node --check public/app.js
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t quality360-ci quality360
+      - name: Smoke HTTP and authentication (no external target)
+        run: |
+          docker run -d --name q360 -p 127.0.0.1:13000:3000 -e QUALITY_DASHBOARD_TOKEN=ci-test-only-012345678901234567890123456789 quality360-ci
+          trap 'docker logs q360; docker rm -f q360' EXIT
+          for i in {1..30}; do curl -fsS http://127.0.0.1:13000/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:13000/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/api/catalog)" = 401
+          curl -fsS -H 'Authorization: Bearer ci-test-only-012345678901234567890123456789' http://127.0.0.1:13000/api/catalog
+          docker exec -i q360 node --input-type=module < quality360/scripts/browser-smoke.mjs
