@@ -6,7 +6,7 @@ import { randomBytes } from 'crypto';
 import { aplicarAcaoDelegada } from './delegatedActions';
 import type {AddressInfo} from 'net';
 import { actorFor, issueCode, consumeCode, decideLink, actorForLink, csvReport, saveFavorite, favorites, monitorSummary, deliverPortfolioNotifications, localDay } from './portfolioAccess';
-import { beginDraft, updateDraft, submitDraft, resolveManaged, publicDraft, analyzeDraft, readDocument, missingFields } from './portfolioIntake';
+import { beginDraft, updateDraft, submitDraft, resolveManaged, publicDraft, analyzeDraft, readDocument, missingFields, resendDraftInvite, canResendDraftInvite } from './portfolioIntake';
 import { handlePortfolio, portfolioMarkup, portfolioCallback } from './portfolioBot';
 import type { Tenant, TenantUser, RbacProfile, Policy, Averbacao, Insurer, Broker } from '../types';
 function setup(){
@@ -228,4 +228,85 @@ test('serviço delegado comum não efetiva apólice sem seguradora e corretora l
     expect(aplicarAcaoDelegada('CRIAR_CLIENTE','I','B',p).ok).toBe(false);
     expect(db.policies).toHaveLength(3);expect(db.tenants).toHaveLength(5);
   });
+});
+
+const inviteEnv=['TEST_ACTIVATION_EMAIL_ENABLED','TEST_ACTIVATION_EMAIL_ALLOWLIST','PUBLIC_APP_URL','RESEND_API_KEY','JWT_SECRET'] as const;
+function setupInviteEnv(){
+  const previous=Object.fromEntries(inviteEnv.map(k=>[k,process.env[k]]));
+  process.env.PUBLIC_APP_URL='https://portal-hml.example.com';
+  process.env.RESEND_API_KEY='mock-only-key';
+  process.env.JWT_SECRET=randomBytes(32).toString('hex');
+  delete process.env.TEST_ACTIVATION_EMAIL_ALLOWLIST;
+  delete process.env.TEST_ACTIVATION_EMAIL_ENABLED;
+  return ()=>{for(const k of inviteEnv){if(previous[k]===undefined)delete process.env[k];else process.env[k]=previous[k]!}};
+}
+test('convite real de homologação só após aprovação e permite definir senha e login com token de teste',async()=>{
+  const restore=setupInviteEnv();
+  process.env.TEST_ACTIVATION_EMAIL_ENABLED='true';
+  const sent:any[]=[];const realFetch=global.fetch;
+  const mock=jest.spyOn(global,'fetch').mockImplementation(async(url,opts)=>{
+    if(String(url)==='https://api.resend.com/emails'){sent.push(JSON.parse(String(opts?.body)));return Response.json({id:'provider-mock'})}
+    return realFetch(url,opts);
+  });
+  try{await db.runTestLabEphemeral(async()=>{
+    const {i,b,bind}=setup();bind(b,710);bind(i,711);db.tenantUsers.forEach(u=>u.email=u.id+'@example.com');
+    const d=beginDraft(b,'I','CRIAR_CLIENTE');
+    updateDraft(b,d.id,{...fullDraftFields,contato_email:'joana@example.com'});
+    await submitDraft(b,d.id);
+    expect(sent).toHaveLength(0);expect(db.activationTokens).toHaveLength(0);
+    await resolveManaged(i,d.approvalId!,'APROVADO');
+    expect(d.result?.invite).toBe('ENVIADO');expect(sent).toHaveLength(1);
+    const token=db.activationTokens[0];
+    expect(token.tenant_id).toBe(d.result?.tenantId);expect(token.aceite).toBe(false);
+    expect(sent[0].to).toEqual(['joana@example.com']);expect(sent[0].subject).toContain('[HOMOLOGAÇÃO]');
+    expect(sent[0].html).toContain('https://portal-hml.example.com/ativacao/'+token.token);
+    expect(JSON.stringify(publicDraft(d))).not.toContain(token.token);
+    await expect(resendDraftInvite(i,d.id)).rejects.toThrow('1 minuto');
+    expect(sent).toHaveLength(1);
+    const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
+    const base='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/v1';
+    try{
+      const lookup=await realFetch(base+'/tenant/activation/'+token.token);expect(lookup.status).toBe(200);expect((await lookup.json() as any).convite.email_convidado).toBe('joana@example.com');
+      const senha='Senha-teste-'+randomBytes(8).toString('hex');
+      const post=(path:string,body:object)=>realFetch(base+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const activated=await post('/tenant/activation/'+token.token+'/definir-senha',{senha});expect(activated.status).toBe(200);
+      const login=await post('/auth/portal-login',{email:'joana@example.com',senha});expect(login.status).toBe(200);
+      const body=await login.json() as any;
+      expect(body.empresas.map((x:any)=>x.tenant_id)).toEqual([d.result?.tenantId]);
+      expect(body.empresas[0].conta_ativada).toBe(true);expect(jwt.decode(body.empresas[0].access_token)).toMatchObject({ambiente:'teste'});
+      expect(canResendDraftInvite(i,d)).toBe(false);await expect(resendDraftInvite(i,d.id)).rejects.toThrow('já foi ativada');
+    }finally{server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()))}
+  })}finally{mock.mockRestore();restore()}
+},30000);
+test('reenvia cadastro de teste já criado sem enviar fora da lista opcional; falha visível e sem duplicar cadastro',async()=>{
+  const restore=setupInviteEnv();
+  const sent:any[]=[];let reject=true;const mock=jest.spyOn(global,'fetch').mockImplementation(async(url,opts)=>{
+    if(String(url)!=='https://api.resend.com/emails')throw Error('Rede não prevista no teste');
+    sent.push(JSON.parse(String(opts?.body)));return reject?Response.json({error:'mock'}, {status:403}):Response.json({id:'provider-mock'});
+  });
+  try{await db.runTestLabEphemeral(async()=>{
+    const {i,b,bind}=setup(),link=bind(i,713);bind(b,714);
+    const d=beginDraft(i,'I','CRIAR_CLIENTE');updateDraft(i,d.id,{...fullDraftFields,contato_email:'joana@example.com'},'B');
+    await submitDraft(i,d.id);expect(d.result?.invite).toBe('SIMULACAO_SEM_EMAIL');expect(sent).toHaveLength(0);expect(db.activationTokens).toHaveLength(0);
+    process.env.TEST_ACTIVATION_EMAIL_ENABLED='true';
+    process.env.TEST_ACTIVATION_EMAIL_ALLOWLIST='outro@example.com';
+    await resendDraftInvite(i,d.id);expect(d.result?.invite).toBe('FALHOU');expect(d.result?.inviteReason).toContain('lista');expect(sent).toHaveLength(0);
+    process.env.TEST_ACTIVATION_EMAIL_ALLOWLIST='JOANA@EXAMPLE.COM';
+    const before=db.policies.length;
+    await resendDraftInvite(i,d.id);
+    expect(d.result?.invite).toBe('FALHOU');expect(d.result?.inviteReason).toContain('403');expect(sent).toHaveLength(1);
+    const old=db.activationTokens[0];expect(old.aceite).toBe(false);
+    await expect(resendDraftInvite(i,d.id)).rejects.toThrow('1 minuto');
+    d.result!.inviteAttemptAt=new Date(Date.now()-61000).toISOString();
+    reject=false;
+    // Reutiliza a ficha aprovada e confirma reenvio pelo bot.
+    const chat=713;await handlePortfolio({chat,text:'/gestao'});await handlePortfolio({chat,action:'link:'+link.id});
+    const ficha=await handlePortfolio({chat,action:'draft:'+d.id});expect(ficha.rows?.flat().some(([,a])=>a==='invite:review')).toBe(true);
+    const review=await handlePortfolio({chat,action:'invite:review'});expect(review.text).toContain('joana@example.com');expect(sent).toHaveLength(1);
+    const confirmed=await handlePortfolio({chat,action:'invite:send'});
+    expect(confirmed.text).toContain('Envio aceito pelo provedor');expect(d.result?.invite).toBe('ENVIADO');expect(sent).toHaveLength(2);
+    expect(old.aceite).toBe(true);expect(db.activationTokens.filter(x=>!x.aceite)).toHaveLength(1);expect(db.policies).toHaveLength(before);
+    db.policies=db.policies.filter(p=>p.id!==d.result?.policyId);
+    await expect(resendDraftInvite(i,d.id)).rejects.toThrow('indisponível');
+  })}finally{mock.mockRestore();restore()}
 });

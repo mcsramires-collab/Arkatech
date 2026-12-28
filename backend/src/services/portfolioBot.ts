@@ -4,7 +4,7 @@ import { sameCnpj } from '../utils/cnpj';
 import { normalizePhone } from './whatsappMessageService';
 import { formatCnpj, brDay, type ActionRow } from './telegramPresentation';
 import { actorForLink, linksForChat, consumeCode, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
-import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
+import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, canResendDraftInvite, resendDraftInvite, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
 import type { Policy } from '../types';
 
 interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE';leaderQuery?:string;leaderPage?:number;moneyValue?:string}
@@ -127,7 +127,7 @@ function draftScreen(a:PortfolioActor,s:Session,d:PortfolioDraft){
       'Vigência: '+dateLabel(d.fields.vigencia_inicio)+' a '+dateLabel(d.fields.vigencia_fim),
       'LMI: '+(d.fields.lmi?displayField('lmi',d.fields.lmi)+(d.limits?.lmi!==undefined&&Number(d.fields.lmi)!==d.limits.lmi?' ⚠️ diferente do PDF':''):d.limits?.lmi!==undefined?'⚠️ '+cash(d.limits.lmi)+' a confirmar':'Pendente'),
       ...(editing?['',missing.length?'⚠️ '+missing.length+' campo(s) pendente(s). Abra as seções para revisar.':'✅ Dados preenchidos. Confira antes de confirmar.']:[]),
-      ...(d.result?.invite?['Convite: '+d.result.invite]:[])].join('\n');
+      ...(d.result?.invite?['', '✉️ Convite de ativação',d.result.invite==='ENVIADO'?'Envio aceito pelo provedor. Confira a caixa de entrada.':d.result.invite==='FALHOU'?'⚠️ Não enviado. '+(d.result.inviteReason||'Revise as configurações e tente novamente.'):d.result.invite==='SIMULACAO_SEM_EMAIL'?'Envio simulado no ambiente de teste.':d.result.invite==='PENDENTE'?'Envio pendente.':d.result.invite]:[])].join('\n');
     if(editing){
       if(pdfEditable(a,d))rows.push([[d.document?'📎 Substituir PDF':'📎 Enviar PDF','pdf:upload']]);
       if(a.role==='SEGURADORA')rows.push([[(leaderValid?'✓ ':'⚠️ ')+'Selecionar corretora líder','leader']]);
@@ -143,7 +143,10 @@ function draftScreen(a:PortfolioActor,s:Session,d:PortfolioDraft){
         else rows.push([['⚠️ Revisar pendências','pending']]);
         rows.push([['❌ Recusar','reject']]);
       }
-    }else if(d.document)rows.push([['📄 Ver detalhes do PDF','pdf:details']]);
+    }else {
+      if(canResendDraftInvite(a,d))rows.push([['✉️ Enviar / reenviar convite','invite:review']]);
+      if(d.document)rows.push([['📄 Ver detalhes do PDF','pdf:details']]);
+    }
   }else{
     text=['📄 '+d.action.replaceAll('_',' ')+' • '+d.status,
       ...fields.map(k=>(fieldLabels[k]||k)+': '+displayField(k,d.fields[k]))].join('\n');
@@ -333,6 +336,12 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
     if(action==='money:confirm'&&s.step==='moneyConfirm'&&s.field&&s.moneyValue)return afterField(a,s,updateDraft(a,d.id,{[s.field]:s.moneyValue}),s.field);
     if(!action&&(s.step==='money'||s.step==='moneyConfirm')&&text)return moneyPreview(s,d,text);
     if(s.step==='field'&&!action&&s.field&&text)return afterField(a,s,updateDraft(a,d.id,{[s.field]:text}),s.field);
+    if(action==='invite:review'){
+      if(!canResendDraftInvite(a,d))throw new PortfolioError(403,'Reenvio indisponível.');
+      const tenant=db.tenants.find(t=>t.id===d.result?.tenantId);
+      return reply('✉️ Enviar convite de homologação\nO link de ativação será enviado para o e-mail de contato cadastrado:\n'+(tenant?.contato_email||'Não informado')+'\nUm novo convite invalida os anteriores pendentes.',[[['✅ Confirmar envio','invite:send']],...backDraft(d)]);
+    }
+    if(action==='invite:send')return draftScreen(a,s,await resendDraftInvite(a,d.id));
     if(action==='submit'){
       const result=await submitDraft(a,d.id);return draftScreen(a,s,result);
     }

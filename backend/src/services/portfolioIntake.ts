@@ -16,7 +16,7 @@ export interface PortfolioDraft {
   id:string;userId:string;tenantId:string;env:Tenant['ambiente'];insurerId:string;requesterBrokerId?:string;leaderId?:string;action:DelegationAction;
   targetId?:string;coverageId?:string;baseline?:string;fields:Fields;suggestions?:string[];document?:{filename:string;sha256:string;sealed:string};
   limits?:{lmi?:number;lmg?:number;ambiguous?:number};documentType?:'APOLICE'|'PROPOSTA'|'DESCONHECIDO';
-  status:DraftStatus;created:string;updated:string;approvalId?:string;resolvedBy?:string;notify?:boolean;result?:{tenantId?:string;policyId?:string;invite?:string};history:{by:string;at:string;action:string}[];
+  status:DraftStatus;created:string;updated:string;approvalId?:string;resolvedBy?:string;notify?:boolean;result?:{tenantId?:string;policyId?:string;invite?:string;inviteReason?:string;inviteAttemptAt?:string};history:{by:string;at:string;action:string}[];
 }
 export const newFields=['cnpj','razao_social','contato_nome','contato_email','tipo_operacao','ramo','numero_apolice','vigencia_inicio','vigencia_fim','lmi'] as const;
 export const fieldLabels:Record<string,string>={cnpj:'CNPJ do segurado',razao_social:'Razão social',contato_nome:'Nome do contato',contato_email:'E-mail de ativação',tipo_operacao:'Tipo de operação',ramo:'Ramo',numero_apolice:'Número da apólice',vigencia_inicio:'Início da vigência',vigencia_fim:'Fim da vigência',lmi:'LMI (R$)',nome_fantasia:'Nome fantasia',contato_telefone_fixo:'Telefone',contato_celular:'Celular',valor:'Valor da cobertura',desconta_lmi:'Desconta do LMI?'};
@@ -261,16 +261,64 @@ function policyOutcome(d:PortfolioDraft,actor:PortfolioActor,request?:ApprovalRe
   }
   const result=aplicarAcaoDelegada(d.action,d.insurerId,brokerId,payload,{ambiente:d.env,deferPersist:true});
   if(!result.ok)throw new PortfolioError(result.codigo==='conflito'?409:400,result.mensagem);
-  d.status='APROVADO';d.resolvedBy=actor.user.id;d.notify=!!request;d.result={tenantId:result.tenant?.id||tenantId,policyId:result.policy?.id,invite:result.cliente_novo?(d.env==='teste'?'SIMULACAO_SEM_EMAIL':'PENDENTE'):undefined};
+  d.status='APROVADO';d.resolvedBy=actor.user.id;d.notify=!!request;d.result={tenantId:result.tenant?.id||tenantId,policyId:result.policy?.id,invite:result.cliente_novo?(d.env==='teste'&&!testInvitesEnabled()?'SIMULACAO_SEM_EMAIL':'PENDENTE'):undefined};
   history(d,actor,'EFETIVADO');
   if(request){request.status='APROVADO';request.resolved_at=d.updated;request.resolved_by=actor.user.id}
   db.persist();
   return {draft:d,tenant:result.cliente_novo?result.tenant as Tenant:undefined};
 }
+export function testInvitesEnabled(){return process.env.TEST_ACTIVATION_EMAIL_ENABLED?.trim().toLowerCase()==='true'}
+function inviteEligibility(tenant:Tenant):string|undefined {
+  const email=String(tenant.contato_email||'').trim().toLowerCase();
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||/\.(invalid|test|localhost|example)$/i.test(email))return 'Informe um e-mail real no contato do segurado pelo portal.';
+  const allowlist=process.env.TEST_ACTIVATION_EMAIL_ALLOWLIST?.trim();
+  if(allowlist&&!allowlist.toLowerCase().split(/[\s,;]+/).includes(email))return 'Destinatário não está na lista de e-mails autorizados para teste.';
+  if(!process.env.RESEND_API_KEY?.trim())return 'RESEND_API_KEY não configurada no servidor.';
+  const publicUrl=process.env.PUBLIC_APP_URL?.trim();
+  try{
+    if(!publicUrl)throw Error();
+    const url=new URL(publicUrl);
+    if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||['localhost','127.0.0.1','[::1]'].includes(url.hostname))throw Error();
+  }catch{return 'Configure PUBLIC_APP_URL com o endereço HTTPS publicado do Portal do Segurado.'}
+}
 async function inviteIfNeeded(d:PortfolioDraft,tenant?:Tenant){
-  if(!tenant||d.env!=='producao')return;
-  try{const r=await createAndSendInsuredInvitation(tenant,d.fields.contato_nome,d.fields.contato_email);d.result!.invite=r.enviado?'ENVIADO':'FALHOU';}
-  catch{d.result!.invite='FALHOU'}db.persist();
+  if(!tenant||!d.result||tenant.ambiente!==d.env)return;
+  if(d.env==='teste'){
+    if(!testInvitesEnabled()){d.result.invite='SIMULACAO_SEM_EMAIL';delete d.result.inviteReason;db.persist();return}
+    const reason=inviteEligibility(tenant);
+    if(reason){d.result.invite='FALHOU';d.result.inviteReason=reason;db.persist();return}
+  }else if(d.env!=='producao')return;
+  d.result.inviteAttemptAt=new Date().toISOString();d.result.invite='PENDENTE';delete d.result.inviteReason;db.persist();
+  try{
+    const r=await createAndSendInsuredInvitation(tenant,tenant.contato_nome,tenant.contato_email,{replaceAllPending:d.env==='teste'});
+    d.result.invite=r.enviado?'ENVIADO':'FALHOU';
+    if(!r.enviado)d.result.inviteReason=r.motivo||'Não foi possível enviar o convite.';
+  }catch{d.result.invite='FALHOU';d.result.inviteReason='Não foi possível gerar ou enviar o convite.'}
+  db.persist();
+}
+// Reenvio no canal só para cadastro novo de teste ainda não ativado, com autorização atual
+// e destinatário cadastrado no segurado (nunca um endereço arbitrário digitado no bot).
+function resendTarget(a:PortfolioActor,d:PortfolioDraft):Tenant|undefined {
+  if(d.env!=='teste'||a.tenant.ambiente!=='teste'||d.status!=='APROVADO'||d.action!=='CRIAR_CLIENTE'||!d.result?.invite||!d.result.tenantId||!d.result.policyId)return;
+  if(!db.portfolioLinks.some(l=>l.userId===a.user.id&&l.tenantId===a.tenant.id&&l.status==='ATIVO'&&l.env==='teste'))return;
+  if(!botEnabled(a)||!has(a,'clientes',true)||!has(a,'apolices',true)||(!owns(a,d)&&!(canReview(a,d)&&has(a,'delegacao_corretora',true))))return;
+  if(!policies(a).some(p=>p.id===d.result!.policyId&&p.tenant_id===d.result!.tenantId&&p.insurer_id===d.insurerId&&p.status==='ATIVA'))return;
+  return db.tenants.find(t=>t.id===d.result!.tenantId&&t.ambiente==='teste'&&t.role==='TRANSPORTADOR'&&t.status==='ATIVO');
+}
+function alreadyActivated(tenant:Tenant){return !!tenant.conta_ativada||db.tenantUsers.some(u=>u.tenant_id===tenant.id&&u.status==='ATIVO'&&!!u.password_hash)}
+export function canResendDraftInvite(a:PortfolioActor,d:PortfolioDraft){
+  const tenant=resendTarget(a,d);
+  return !!tenant&&!alreadyActivated(tenant)&&testInvitesEnabled();
+}
+export async function resendDraftInvite(a:PortfolioActor,id:string){
+  const d=draftFor(a,id),tenant=resendTarget(a,d);
+  if(!tenant)throw new PortfolioError(403,'Reenvio indisponível para esta conta ou carteira.');
+  if(alreadyActivated(tenant))bad('A conta do segurado já foi ativada.');
+  if(!testInvitesEnabled())bad('Envio de convite de teste ainda não habilitado.');
+  if(d.result?.inviteAttemptAt&&Date.now()-Date.parse(d.result.inviteAttemptAt)<60000)throw new PortfolioError(429,'Aguarde 1 minuto antes de solicitar outro convite.');
+  history(d,a,'REENVIO_CONVITE');db.persist();
+  await inviteIfNeeded(d,tenant);
+  return d;
 }
 function validateLeader(a:PortfolioActor,d:PortfolioDraft) {
   if(!d.leaderId||!portfolioBrokers(a,d.insurerId).some(b=>b.id===d.leaderId&&b.partner!=='ASSESSORIA'))

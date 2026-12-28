@@ -4,13 +4,14 @@ import { dbStore } from './dbStore';
 import { sendActivationInviteEmail } from './emailService';
 
 function portalSeguradoBaseUrl(): string {
-  return process.env.PUBLIC_APP_URL || 'http://localhost:5173';
+  return process.env.PUBLIC_APP_URL?.trim() || 'http://localhost:5173';
 }
 
 export function createInsuredActivationToken(
   tenant: Tenant,
   nomeConvidado?: string,
-  emailConvidado?: string
+  emailConvidado?: string,
+  replaceAllPending = false
 ): ActivationToken {
   const now = new Date().toISOString();
 
@@ -19,7 +20,7 @@ export function createInsuredActivationToken(
       item.tenant_id === tenant.id &&
       !item.aceite &&
       (
-        !emailConvidado ||
+        replaceAllPending || !emailConvidado ||
         String(item.convite_email || '').trim().toLowerCase() ===
           String(emailConvidado).trim().toLowerCase()
       )
@@ -50,9 +51,10 @@ export function createInsuredActivationToken(
 export async function createAndSendInsuredInvitation(
   tenant: Tenant,
   nomeConvidado?: string,
-  emailConvidado?: string
+  emailConvidado?: string,
+  options: {replaceAllPending?:boolean} = {}
 ): Promise<{ enviado: boolean; destino?: string; motivo?: string; token: string }> {
-  const activation = createInsuredActivationToken(tenant, nomeConvidado, emailConvidado);
+  const activation = createInsuredActivationToken(tenant, nomeConvidado, emailConvidado, options.replaceAllPending);
   const destino = String(emailConvidado || tenant.contato_email || '').trim().toLowerCase();
 
   if (!destino) {
@@ -67,6 +69,7 @@ export async function createAndSendInsuredInvitation(
     to: destino,
     nomeDestinatario: nomeConvidado || tenant.contato_nome || tenant.razao_social,
     razaoSocial: tenant.razao_social,
+    ambiente: tenant.ambiente,
     activationUrl: `${portalSeguradoBaseUrl().replace(/\/$/, '')}/ativacao/${activation.token}`
   });
 

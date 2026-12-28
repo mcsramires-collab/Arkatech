@@ -20,6 +20,7 @@ export interface ActivationEmailParams {
   nomeDestinatario: string;
   razaoSocial: string;
   activationUrl: string;
+  ambiente?: 'teste'|'producao';
 }
 
 export interface SendEmailResult {
@@ -30,6 +31,8 @@ export interface SendEmailResult {
 export interface BackofficeActivationEmailParams extends ActivationEmailParams {
   perfil: string;
 }
+
+const escapeEmailHtml=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
 function buildActivationEmailHtml(params: ActivationEmailParams): string {
   const primeiroNome = (params.nomeDestinatario || '').trim().split(/\s+/)[0] || params.nomeDestinatario;
@@ -43,21 +46,22 @@ function buildActivationEmailHtml(params: ActivationEmailParams): string {
             <tr>
               <td style="padding:32px 32px 8px 32px;">
                 <p style="margin:0;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#6b7280;">Arckatech</p>
+                ${params.ambiente==='teste'?'<p style="margin:8px 0;color:#92400e;font-size:13px;font-weight:600;">HOMOLOGAÇÃO · Convite de teste, sem efeito em produção.</p>':''}
                 <h1 style="margin:8px 0 0 0;font-size:20px;color:#111827;">Você foi convidado para o Portal do Segurado</h1>
               </td>
             </tr>
             <tr>
               <td style="padding:16px 32px;">
-                <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#374151;">Olá, ${primeiroNome},</p>
+                <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#374151;">Olá, ${escapeEmailHtml(primeiroNome)},</p>
                 <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#374151;">
-                  A empresa <strong>${params.razaoSocial}</strong> foi cadastrada no Portal do Segurado Arckatech.
+                  A empresa <strong>${escapeEmailHtml(params.razaoSocial)}</strong> foi cadastrada no Portal do Segurado Arckatech.
                   Para acessar, defina sua senha e aceite o Termo de Uso clicando no botão abaixo.
                 </p>
               </td>
             </tr>
             <tr>
               <td style="padding:8px 32px 24px 32px;" align="center">
-                <a href="${params.activationUrl}" style="display:inline-block;background-color:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:8px;">
+                <a href="${escapeEmailHtml(params.activationUrl)}" style="display:inline-block;background-color:#111827;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:8px;">
                   Definir senha e ativar minha conta
                 </a>
               </td>
@@ -66,7 +70,7 @@ function buildActivationEmailHtml(params: ActivationEmailParams): string {
               <td style="padding:0 32px 32px 32px;">
                 <p style="margin:0;font-size:12px;line-height:1.6;color:#9ca3af;">
                   Se o botão não funcionar, copie e cole este link no navegador:<br />
-                  <span style="word-break:break-all;">${params.activationUrl}</span>
+                  <span style="word-break:break-all;">${escapeEmailHtml(params.activationUrl)}</span>
                 </p>
               </td>
             </tr>
@@ -97,6 +101,7 @@ export async function sendActivationInviteEmail(params: ActivationEmailParams): 
   try {
     const response = await fetch(RESEND_API_URL, {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json'
@@ -104,14 +109,13 @@ export async function sendActivationInviteEmail(params: ActivationEmailParams): 
       body: JSON.stringify({
         from: fromEmail,
         to: [params.to],
-        subject: `Convite: acesso ao Portal do Segurado — ${params.razaoSocial}`,
+        subject: `${params.ambiente==='teste'?'[HOMOLOGAÇÃO] ':''}Convite: acesso ao Portal do Segurado — ${params.razaoSocial}`,
         html: buildActivationEmailHtml(params)
       })
     });
 
     if (!response.ok) {
-      const errBody = await response.text().catch(() => '');
-      console.error(`[emailService] Falha ao enviar e-mail via Resend (status ${response.status}) para ${params.to}: ${errBody}`);
+      console.error(`[emailService] Falha ao enviar convite de ativação via Resend (HTTP ${response.status}).`);
       return { enviado: false, motivo: `A Resend recusou o envio (HTTP ${response.status}).` };
     }
 
