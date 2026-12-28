@@ -41,3 +41,4 @@ jobs:
           curl -fsS http://127.0.0.1:13000/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/api/catalog)" = 401
           curl -fsS -H 'Authorization: Bearer ci-test-only-012345678901234567890123456789' http://127.0.0.1:13000/api/catalog
+          docker exec -i q360 node --input-type=module < quality360/scripts/browser-smoke.mjs
