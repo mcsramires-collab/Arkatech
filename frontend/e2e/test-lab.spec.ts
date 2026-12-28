@@ -437,3 +437,47 @@ test('Link de recuperação continua utilizável após recarregar até a senha s
   await page.getByRole('button',{name:'Voltar ao painel'}).click();
   await expect(page.getByRole('button',{name:'Laboratório de Testes'})).toBeVisible();
 });
+
+test('Análises de CNPJ: aguarda cadastro, escolhe destino explícito e pode recusar',async({page})=>{
+  await mockApi(page);
+  await page.route('**/api/v1/auth/backoffice-login',r=>r.fulfill({json:{access_token:'demo'}}));
+  let provisioned=false;
+  const decided=new Set<string>();
+  const cnpj='12ABC345000199';
+  await page.route('**/api/v1/admin/test-lab/bot-contacts',async r=>{
+    const body=r.request().postDataJSON();
+    if(body.action==='approve'){
+      expect(body).toEqual({action:'approve',kind:'analysis',id:'ra',tenant:'t2',cnpj});
+      decided.add(body.id);
+    }
+    if(body.action==='reject'){
+      expect(body).toEqual({action:'reject',kind:'analysis',id:'rb',tenant:'',cnpj:'55555555000155'});
+      decided.add(body.id);
+    }
+    const candidates=provisioned?[{id:'t1',company:'Cadastro A',cnpj},{id:'t2',company:'Cadastro B',cnpj}]:[];
+    await r.fulfill({json:{status:'sucesso',contacts:[
+      {id:'ra',kind:'analysis',tenant:'',company:'Cadastro em análise',name:'Ana',phone:'5511999998888',cnpj,enabled:provisioned,candidates},
+      {id:'rb',kind:'analysis',tenant:'',company:'Cadastro em análise',name:'Bia',phone:'5511999997777',cnpj:'55555555000155',enabled:false,candidates:[]}
+    ].filter(c=>!decided.has(c.id))}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Laboratório de Testes'}).click();
+  await page.getByRole('button',{name:'Aprovar números'}).click();
+  await page.getByLabel('E-mail interno').fill('adm@example.test');
+  await page.getByLabel('Senha',{exact:true}).fill('teste');
+  await page.getByRole('button',{name:'Ver solicitações'}).click();
+  await page.getByRole('button',{name:'Análises de CNPJ (2)'}).click();
+  const row=page.getByRole('row').filter({hasText:cnpj});
+  await expect(row.getByRole('button',{name:'Aprovar'})).toBeDisabled();
+  await expect(row.getByText(/Aguardando cadastro válido/)).toBeVisible();
+  provisioned=true;
+  await page.getByRole('button',{name:'Atualizar',exact:true}).click();
+  await row.getByLabel('Transportadora para '+cnpj).selectOption('t2');
+  page.once('dialog',async d=>{expect(d.message()).toContain('Cadastro B');await d.accept()});
+  await row.getByRole('button',{name:'Aprovar'}).click();
+  await expect(page.getByText(/Número aprovado para Cadastro B/)).toBeVisible();
+  page.once('dialog',async d=>{expect(d.message()).toContain('Recusar Bia');await d.accept()});
+  await page.getByRole('row').filter({hasText:'55555555000155'}).getByRole('button',{name:'Recusar'}).click();
+  await expect(page.getByText(/Número recusado para/)).toBeVisible();
+  await expect(page.getByText('0 pendente(s)')).toBeVisible();
+});

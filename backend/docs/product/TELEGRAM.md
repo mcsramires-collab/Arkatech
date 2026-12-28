@@ -28,7 +28,11 @@ O contato pertence ao remetente do Telegram?
                            └─ Aprovar → avisar e liberar
 ```
 
-A ativação por convite continua no fluxo atual. O bot não cria empresas nem dá acesso ao portal. A pessoa pode solicitar outra empresa sem perder os vínculos anteriores. Filiais com conta própria usam o respectivo CNPJ. Quando há duplicidade de cadastro, o administrador deve pré-autorizar o telefone na conta correta. A identificação informada pelo Telegram não comprova vínculo empregatício. O ADM deve conferir a pessoa antes de aprovar e revogar o número quando ela sair ou trocar de linha.
+A ativação por convite continua no fluxo atual. O bot não cria empresas nem dá acesso ao portal. A pessoa pode solicitar outra empresa sem perder os vínculos anteriores. Filiais com conta própria usam o respectivo CNPJ. Em homologação, CNPJ sem cadastro único disponível permite solicitar análise. O ADM interno decide no laboratório após regularizar o cadastro; se houver duplicidade, escolhe explicitamente a transportadora correta. Em produção, a regularização permanece com seguradora/corretora ou ADM. A identificação informada pelo Telegram não comprova vínculo empregatício. O ADM deve conferir a pessoa antes de aprovar e revogar o número quando ela sair ou trocar de linha.
+
+## Menu e fila de análises
+
+Os botões Enviar XML, Consultar averbação, Meus CNPJs e Vincular outro CNPJ correspondem a /enviar, /consultar, /empresas e /empresa. Cada vínculo é independente. A análise de CNPJ é persistida em separado, com aviso de aprovação ou recusa. A análise aprovada exige transportadora ativa, conta ativada e canal permitido no mesmo ambiente. Consulte o [roteiro de homologação](LAB_APROVAR_NUMEROS.md).
 
 ## Envio e resposta
 

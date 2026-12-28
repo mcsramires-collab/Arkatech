@@ -1,6 +1,6 @@
 import { dbStore as db } from './dbStore';
-import { handle, expireSessions, canReceive } from './botFlow';
-import { allowed } from './channelAccess';
+import { handle, expireSessions, canReceive, menu } from './botFlow';
+import { telegramEnvironment, telegramTenantEligible } from './channelAccess';
 
 interface Message {
   chat:{id:number;type:string}; from?:{id:number;first_name:string;is_bot:boolean};
@@ -31,13 +31,16 @@ async function api<T>(method:string,params:object):Promise<T>{
   }
   return body.result;
 }
-async function send(chat_id:number,reply:string){
+async function send(chat_id:number,reply:string,notification=false){
   const ask=reply==='CONTACT';
   const text=ask?'Para começar, compartilhe seu próprio contato pelo botão abaixo.':reply;
-  for(const chunk of text.match(/[\s\S]{1,1900}/gu)||[]){
-    await api('sendMessage',{chat_id,text:chunk,protect_content:true,reply_markup:ask?
+  const chunks=text.match(/[\s\S]{1,1900}/gu)||[];
+  for(const [i,chunk] of chunks.entries()){
+    const reply_markup=notification||i!==chunks.length-1?undefined:ask?
       {keyboard:[[{text:'Compartilhar meu número',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true}:
-      {remove_keyboard:true}});
+      reply.endsWith(menu)?{keyboard:[['Enviar XML','Consultar averbação'],['Meus CNPJs','Vincular outro CNPJ'],['Cancelar']],resize_keyboard:true}:
+      {remove_keyboard:true};
+    await api('sendMessage',{chat_id,text:chunk,protect_content:true,reply_markup});
   }
 }
 export function privateSender(m:Message){
@@ -107,14 +110,36 @@ export async function pollTelegram(){
 
 export async function pollOnce(){
   expireSessions();
-  for(const c of db.botContacts.filter(c=>c.notify && c.chat && db.tenants.some(t=>t.id===c.tenant && t.ambiente===(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))).slice(0,10)){
+  const env=telegramEnvironment();
+  const ready=(r:{notify?:boolean;notifyAttemptAt?:number})=>r.notify && Date.now()-(r.notifyAttemptAt||0)>=60000;
+  for(const c of db.botContacts.filter(c=>ready(c) && c.chat && db.tenants.some(t=>t.id===c.tenant && t.ambiente===env)).slice(0,10)){
     const t=db.tenants.find(x=>x.id===c.tenant);
-    if(!t || t.ambiente!==(process.env.TELEGRAM_ENV==='producao'?'producao':'teste'))continue;
+    if(!t || t.ambiente!==env)continue;
     const updated=c.updated;
     try{
-      await send(c.chat!,t.razao_social+' • '+c.status+(c.status==='ATIVO' && allowed(t.id,'TELEGRAM')?' • Já pode enviar XML. /start':''));
-      if(updated===c.updated){c.notify=false;db.persist()}
-    }catch{console.warn('Aviso Telegram pendente')}
+      const status=c.status==='ATIVO' && !telegramTenantEligible(t)?'ATIVO, mas canal ou cadastro indisponível':c.status;
+      await send(c.chat!,t.razao_social+' • '+t.cnpj+' • '+status+
+        (c.status==='ATIVO' && telegramTenantEligible(t)?' • Já pode enviar XML. /start':'')+'\nConsulte /empresas.',true);
+      if(updated===c.updated){c.notify=false;delete c.notifyAttemptAt;db.persist()}
+    }catch{
+      if(updated===c.updated){c.notifyAttemptAt=Date.now();db.persist()}
+      console.warn('Aviso Telegram pendente')
+    }
+  }
+  for(const r of db.telegramCompanyRequests.filter(r=>ready(r)&&r.ambiente===env).slice(0,10)){
+    const updated=r.updated;
+    try{
+      const t=db.tenants.find(t=>t.id===r.resolvedTenant);
+      const active=r.status==='ATIVO' && t && telegramTenantEligible(t) &&
+        db.botContacts.some(c=>c.tenant===t.id&&c.chat===r.chat&&c.phone===r.phone&&c.status==='ATIVO');
+      const text=r.status==='RECUSADO'?'RECUSADO. Consulte o ADM para mais informações.':
+        active?'APROVADO. Vínculo ATIVO. Já pode enviar XML.':'Análise aprovada, mas o vínculo está indisponível.';
+      await send(r.chat,'Análise de CNPJ '+r.cnpj+' • '+text+'\nConsulte /empresas.',true);
+      if(updated===r.updated){r.notify=false;delete r.notifyAttemptAt;db.persist()}
+    }catch{
+      if(updated===r.updated){r.notifyAttemptAt=Date.now();db.persist()}
+      console.warn('Aviso de análise Telegram pendente')
+    }
   }
   const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
   for(const u of updates){
