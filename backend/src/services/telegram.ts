@@ -1,5 +1,6 @@
 import { dbStore as db } from './dbStore';
-import { handle, expireSessions, canReceive, menu } from './botFlow';
+import { handle, expireSessions, canReceive, buttonsFor, takeButton } from './botFlow';
+import { messageHtml, formatCnpj } from './telegramPresentation';
 import { telegramEnvironment, telegramTenantEligible } from './channelAccess';
 
 interface Message {
@@ -7,7 +8,8 @@ interface Message {
   contact?:{user_id?:number;phone_number:string}; document?:{file_id:string;file_name?:string;file_size?:number};
   text?:string; forward_origin?:unknown;
 }
-type Update={update_id:number;message?:Message};
+type Callback={id:string;from:NonNullable<Message['from']>;message?:{chat:Message['chat']};data?:string};
+type Update={update_id:number;message?:Message;callback_query?:Callback};
 const limit=5*1024*1024;
 const token=()=>process.env.TELEGRAM_BOT_TOKEN?.trim();
 class TelegramError extends Error {}
@@ -33,14 +35,13 @@ async function api<T>(method:string,params:object):Promise<T>{
 }
 async function send(chat_id:number,reply:string,notification=false){
   const ask=reply==='CONTACT';
-  const text=ask?'Para começar, compartilhe seu próprio contato pelo botão abaixo.':reply;
+  const text=ask?'🔐 Bem-vindo à Arckatech\nPara começar, compartilhe seu próprio contato pelo botão abaixo.':reply;
   const chunks=text.match(/[\s\S]{1,1900}/gu)||[];
   for(const [i,chunk] of chunks.entries()){
     const reply_markup=notification||i!==chunks.length-1?undefined:ask?
       {keyboard:[[{text:'Compartilhar meu número',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true}:
-      reply.endsWith(menu)?{keyboard:[[{text:'Enviar XML'},{text:'Consultar averbação'}],[{text:'Meus CNPJs'},{text:'Vincular outro CNPJ'}],[{text:'Cancelar'}]],resize_keyboard:true}:
-      {remove_keyboard:true};
-    await api('sendMessage',{chat_id,text:chunk,protect_content:true,reply_markup});
+      buttonsFor(chat_id)||{remove_keyboard:true};
+    await api('sendMessage',{chat_id,text:messageHtml(chunk),parse_mode:'HTML',protect_content:true,reply_markup});
   }
 }
 export function privateSender(m:Message){
@@ -69,6 +70,19 @@ async function download(d:NonNullable<Message['document']>){
   return xml;
 }
 async function receive(u:Update){
+  const cb=u.callback_query;
+  if(cb){
+    const chat=cb.message?.chat;
+    const valid=chat?.type==='private'&&chat.id===cb.from.id&&!cb.from.is_bot;
+    const action=valid&&cb.data?takeButton(chat!.id,cb.data):undefined;
+    await api('answerCallbackQuery',{callback_query_id:cb.id,...(!action?{text:'Menu expirado. Envie /start para continuar.',show_alert:true}:{})});
+    if(!action||action==='noop')return;
+    let reply:string;
+    try{reply=handle({chat:chat!.id,name:cb.from.first_name,ref:String(u.update_id),action})}
+    catch{reply='Não foi possível concluir. Consulte antes de reenviar.'}
+    await send(chat!.id,reply);
+    return;
+  }
   const m=u.message;
   if(!m || m.chat.type!=='private')return;
   if(!privateSender(m))return send(m.chat.id,'CONTACT');
@@ -118,8 +132,8 @@ export async function pollOnce(){
     const updated=c.updated;
     try{
       const status=c.status==='ATIVO' && !telegramTenantEligible(t)?'ATIVO, mas canal ou cadastro indisponível':c.status;
-      await send(c.chat!,t.razao_social+' • '+t.cnpj+' • '+status+
-        (c.status==='ATIVO' && telegramTenantEligible(t)?' • Já pode enviar XML. /start':'')+'\nConsulte /empresas.',true);
+      await send(c.chat!,'📬 Atualização do vínculo\nEmpresa: '+t.razao_social+'\nCNPJ: '+formatCnpj(t.cnpj)+'\n'+status+
+        (c.status==='ATIVO' && telegramTenantEligible(t)?'\n✅ Já pode enviar XML. /start':'')+'\nConsulte /empresas.',true);
       if(updated===c.updated){c.notify=false;delete c.notifyAttemptAt;db.persist()}
     }catch{
       if(updated===c.updated){c.notifyAttemptAt=Date.now();db.persist()}
@@ -134,14 +148,14 @@ export async function pollOnce(){
         db.botContacts.some(c=>c.tenant===t.id&&c.chat===r.chat&&c.phone===r.phone&&c.status==='ATIVO');
       const text=r.status==='RECUSADO'?'RECUSADO. Consulte o ADM para mais informações.':
         active?'APROVADO. Vínculo ATIVO. Já pode enviar XML.':'Análise aprovada, mas o vínculo está indisponível.';
-      await send(r.chat,'Análise de CNPJ '+r.cnpj+' • '+text+'\nConsulte /empresas.',true);
+      await send(r.chat,'Análise de CNPJ\nCNPJ: '+formatCnpj(r.cnpj)+'\n'+text+'\nConsulte /empresas.',true);
       if(updated===r.updated){r.notify=false;delete r.notifyAttemptAt;db.persist()}
     }catch{
       if(updated===r.updated){r.notifyAttemptAt=Date.now();db.persist()}
       console.warn('Aviso de análise Telegram pendente')
     }
   }
-  const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message']});
+  const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message','callback_query']});
   for(const u of updates){
     if(u.update_id<db.telegramOffset)continue;
     const start=u.message?.chat.type==='private' && u.message.text==='/start';

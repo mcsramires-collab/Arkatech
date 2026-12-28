@@ -1,5 +1,5 @@
 import { dbStore as db } from './dbStore';
-import { handle,selection,canReceive } from './botFlow';
+import { handle,selection,canReceive,buttonsFor,takeButton } from './botFlow';
 import { privateSender } from './telegram';
 import { allowed } from './channelAccess';
 import type { Tenant,Averbacao } from '../types';
@@ -106,5 +106,38 @@ test('CNPJ alfanumérico e análise confirmada são isolados por chat e não dup
       talk('','11988887777',880);
       expect(talk('/empresas',undefined,880)).not.toContain('12ABC345000199');
     }finally{if(before===undefined)delete process.env.TELEGRAM_ENV;else process.env.TELEGRAM_ENV=before}
+  });
+});
+
+test('consulta guiada por hora e minuto, escopo vivo e callbacks descartáveis',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const chat=99811, phone='5511999998888';
+    db.tenants=[{id:'a',role:'TRANSPORTADOR',cnpj:'11111111000111',razao_social:'Matriz',ambiente:'teste',status:'ATIVO',conta_ativada:true} as Tenant];
+    db.channelBlocks=[];db.botContacts=[{id:'c',tenant:'a',phone,chat,status:'ATIVO',name:'Ana',updated:''}];
+    db.averbacoes=Array.from({length:6},(_,i)=>({id:'r'+i,tenant_id:'a',ambiente:'teste',timestamp:'2026-12-26T15:'+String(20+i)+':00Z',
+      numero_documento:String(100+i),numero_averbacao:'AV'+i,protocolo_interno_averbacao:'P'+i,status:'SUCESSO'} as Averbacao));
+    const base={chat,name:'Ana',ref:'1'};
+    handle({...base,phone});
+    const click=(label:string)=>{
+      const button=buttonsFor(chat)!.inline_keyboard.flat().find(b=>b.text===label)!;
+      expect(button).toBeDefined();
+      expect(takeButton(chat+1,button.callback_data)).toBeUndefined();
+      const action=takeButton(chat,button.callback_data)!;
+      expect(takeButton(chat,button.callback_data)).toBeUndefined();
+      return handle({...base,action});
+    };
+    handle({...base,text:'/consultar'});
+    expect(click('📄 Nº documento')).toContain('número do documento fiscal');
+    expect(handle({...base,text:'000100'})).toContain('P0');
+    expect(click('↩ Outra consulta')).toContain('Como deseja consultar');
+    expect(click('📅 Data e hora')).toContain('Selecione uma data');
+    // Simula o calendário de dezembro de 2026 sem depender da data do executor.
+    handle({...base,action:'ui:month:2026-12'});
+    handle({...base,action:'ui:day:2026-12-26'});
+    expect(click('Dia inteiro')).toContain('Refine');
+    expect(click('12')).toContain('Selecione o minuto');
+    expect(click('20')).toContain('P0');
+    db.botContacts[0].status='REVOGADO';
+    expect(click('↩ Outra consulta')).not.toContain('P0');
   });
 });
