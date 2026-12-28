@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import app from '../server';
 import {dbStore as db} from '../services/dbStore';
 import {pollOnce} from '../services/telegram';
+import {MockGeneratorService} from '../services/mockGenerator';
 import type {Tenant, Policy, InternalUser} from '../types';
 
 test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha fiscal e isolamento',async()=>{
@@ -22,12 +23,14 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
     const company=(id:string,cnpj:string,ambiente='teste')=>({id,cnpj,ambiente,role:'TRANSPORTADOR',status:'ATIVO',
       conta_ativada:true,razao_social:'Empresa '+id} as Tenant);
     const a=company('A','11111111000111'),b=company('B','98765432000188'),c=company('C','12ABC345000199');
-    db.tenants=[a,b,company('prod',c.cnpj,'producao')];
+    const foreign=company('D','77777777000177');
+    db.tenants=[a,b,foreign,company('prod',c.cnpj,'producao')];
     db.internalUsers=[{id:'lab-admin',role:'ADM',status:'ATIVO'},{id:'lab-agent',role:'AGENTE',status:'ATIVO'}] as InternalUser[];
-    db.policies=[a,b].map(t=>({id:t.id+'-p',tenant_id:t.id,ramo:'RCTRC',numero_apolice:'HML',
+    db.policies=[a,b,foreign].map(t=>({id:t.id+'-p',tenant_id:t.id,ramo:'RCTRC',numero_apolice:'HML',
       status:'ATIVA',insurer_id:'ins',broker_id:'br',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',
       aceita_averbacao_como_destinatario:true} as Policy));
     const xml=readFileSync(join(__dirname,'fixtures/CTe-Telegram-261226.xml'),'utf8');
+    let downloadedXml=xml;
     const http=global.fetch;
     const server=app.listen(0,'127.0.0.1');
     await new Promise<void>(resolve=>server.once('listening',resolve));
@@ -46,7 +49,7 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       const endpoint=String(url);
       if(endpoint.endsWith('/getUpdates'))return Response.json({ok:true,result:updates});
       if(endpoint.endsWith('/getFile'))return Response.json({ok:true,result:{file_path:'documents/file_multi.xml'}});
-      if(endpoint.endsWith('/file_multi.xml')){reads++;return new Response(xml)}
+      if(endpoint.endsWith('/file_multi.xml')){reads++;return new Response(downloadedXml)}
       if(endpoint.endsWith('/sendMessage')){
         const payload=JSON.parse(String(opts?.body));
         if(failAnalysis && payload.text.startsWith('Análise de CNPJ'))return Response.json({ok:false},{status:403});
@@ -107,9 +110,14 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       db.tenants.push({...c,conta_ativada:false});
       expect((await lab({action:'approve',kind:'analysis',id:r.id,tenant:c.id,cnpj:r.cnpj})).status).toBe(409);
       db.tenants.find(t=>t.id===c.id)!.conta_ativada=true;
-      expect((await lab({action:'list'})).body.contacts.find((x:any)=>x.id===r.id).candidates).toEqual([{id:c.id,company:c.razao_social,cnpj:c.cnpj}]);
+      const duplicate=company('C-2',c.cnpj);
+      db.tenants.push(duplicate);
+      expect((await lab({action:'list'})).body.contacts.find((x:any)=>x.id===r.id).candidates).toEqual([
+        {id:c.id,company:c.razao_social,cnpj:c.cnpj},{id:duplicate.id,company:duplicate.razao_social,cnpj:duplicate.cnpj}]);
+      expect((await lab({action:'approve',kind:'analysis',id:r.id,cnpj:r.cnpj})).status).toBe(409);
       expect((await lab({action:'approve',kind:'analysis',id:r.id,tenant:c.id,cnpj:r.cnpj})).status).toBe(200);
       expect(db.botContacts.find(x=>x.tenant===c.id)).toMatchObject({status:'ATIVO',by:'lab-admin',chat:19871});
+      expect(db.botContacts.some(x=>x.tenant==='C-2')).toBe(false);
       expect(r.notify).toBe(true);
       failAnalysis=true;
       expect(await next()).toBe('');
@@ -136,6 +144,11 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       expect(db.averbacoes).toHaveLength(2);
       expect(db.fiscalDocuments.filter(d=>d.tenant_id==='B')).toHaveLength(1);
       expect(db.fiscalDocuments.filter(d=>d.tenant_id==='A'&&d.status==='DUPLICADO')).toHaveLength(1);
+      downloadedXml=MockGeneratorService.generateMockXML({tenantId:foreign.id,tipoDoc:'CTE',documentNumber:202,
+        tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-01T12:00:00Z',contraparteCnpj:'88888888000188'});
+      expect(await next({document:{...document.document,file_size:Buffer.byteLength(downloadedXml)}})).toContain('Nenhuma empresa autorizada');
+      expect(db.fiscalDocuments.some(d=>d.tenant_id===foreign.id)).toBe(false);
+      downloadedXml=xml;
       expect(await say('Meus CNPJs')).toContain('INDISPONÍVEL / BLOQUEADO');
       expect(await say('/consultar')).not.toContain('Empresa B');
       const before=reads;
