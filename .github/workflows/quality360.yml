@@ -42,3 +42,20 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:13000/api/catalog)" = 401
           curl -fsS -H 'Authorization: Bearer ci-test-only-012345678901234567890123456789' http://127.0.0.1:13000/api/catalog
           docker exec -i q360 node --input-type=module < quality360/scripts/browser-smoke.mjs
+  browser-sandbox:
+    runs-on: ubuntu-22.04
+    env:
+      QUALITY_BROWSER_CONTROL_URL: https://quality.example.test
+      QUALITY_BROWSER_WORKER_TOKEN: ci-only-012345678901234567890123456789
+      QUALITY_API_URL: https://api.example.test
+      QUALITY_PORTAL_URL: https://portal.example.test
+    defaults:
+      run:
+        working-directory: quality360
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f docker-compose.browser.yml config --quiet
+      - run: docker compose -f docker-compose.browser.yml build browser
+      - name: Chromium sandbox smoke (no external target)
+        run: |
+          docker compose -f docker-compose.browser.yml run --rm --no-deps browser node --input-type=module -e 'import {chromium} from "playwright"; const b=await chromium.launch({headless:true,chromiumSandbox:true,timeout:15000}); try {const p=await b.newPage();await p.setContent("<h1>Sandbox OK</h1>");if(await p.locator("h1").innerText()!=="Sandbox OK")throw Error("Smoke failed");} finally {await b.close();}'

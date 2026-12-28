@@ -3,18 +3,20 @@ import {timingSafeEqual} from 'node:crypto';
 import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {config} from './config.mjs';
+import {bridge,MAX_PNG} from './browser-bridge.mjs';
 import {catalog,plan} from './catalog.mjs';
 import {Store} from './store.mjs';
 import {execute,scheduleSlot} from './worker.mjs';
 import {controlBot} from './control-bot.mjs';
 const c=config();
 if(!c.adminToken||c.adminToken.length<32){console.error('QUALITY_DASHBOARD_TOKEN precisa ter pelo menos 32 caracteres');process.exit(1);}
+if(c.browserRemote&&(!c.browserWorkerToken||c.browserWorkerToken.length<32||[c.adminToken,c.targetKey,c.controlToken].includes(c.browserWorkerToken))){console.error('QUALITY_BROWSER_WORKER_TOKEN deve ser exclusivo e ter pelo menos 32 caracteres');process.exit(1);}
 const store=new Store(c.dir);
 const root=new URL('../public/',import.meta.url);
 const equal=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 function json(res,status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));}
-async function body(req){
-  let size=0,buf=[];for await(const chunk of req){size+=chunk.length;if(size>12000)throw new Error('Corpo muito grande');buf.push(chunk);}
+async function body(req,limit=12000){
+  let size=0,buf=[];for await(const chunk of req){size+=chunk.length;if(size>limit)throw new Error('Corpo muito grande');buf.push(chunk);}
   return JSON.parse(Buffer.concat(buf).toString()||'{}');
 }
 function asset(res,name,type){res.writeHead(200,{'Content-Type':type});res.end(readFileSync(new URL(name,root)));}
@@ -28,6 +30,14 @@ const server=http.createServer(async(req,res)=>{
     if(method==='GET'&&p==='/')return asset(res,'index.html','text/html; charset=utf-8');
     if(method==='GET'&&p==='/app.js')return asset(res,'app.js','text/javascript; charset=utf-8');
     if(method==='GET'&&p==='/style.css')return asset(res,'style.css','text/css; charset=utf-8');
+    if(p==='/api/browser/claim'||p==='/api/browser/complete'){
+      if(!c.browserRemote)return json(res,404,{error:'Rota não encontrada'});
+      if(!equal(req.headers.authorization,'Bearer '+c.browserWorkerToken))return json(res,401,{error:'Não autorizado'});
+      if(method!=='POST')return json(res,405,{error:'Método inválido'});
+      if(p.endsWith('/claim')){await body(req);return json(res,200,{task:bridge.claim()});}
+      const b=await body(req,Math.ceil(MAX_PNG/3)*4+1024);
+      return bridge.complete(b)?json(res,200,{ok:true}):json(res,409,{error:'Tarefa expirada ou resultado inválido'});
+    }
     if(!equal(req.headers.authorization,'Bearer '+c.adminToken))return json(res,401,{error:'Não autorizado'});
     if(method==='GET'&&p==='/api/catalog')return json(res,200,{catalog,configured:{api:!!(c.api&&c.targetKey&&c.targetEnabled),portal:!!c.portal,m2m:!!(c.m2mId&&c.m2mSecret&&c.m2mCnpj),mail:!!(c.imapHost&&c.imapUser&&c.imapPassword&&c.emailTemplate&&c.mailFrom),telegram:!!(c.tgSession&&c.tgBot&&c.tgApiId&&c.tgApiHash),insurer:!!(c.insurerEmail&&c.insurerPassword&&c.insurerId&&c.brokerId),schedule:c.schedule}});
     if(method==='POST'&&p==='/api/plan'){const b=await body(req);return json(res,200,{ids:plan(b.text)});}

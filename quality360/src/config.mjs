@@ -23,7 +23,8 @@ export function config(e=process.env) {
     controlToken:e.QUALITY_CONTROL_BOT_TOKEN, controlChats:(e.QUALITY_CONTROL_CHAT_IDS||'').split(',').map(s=>s.trim()).filter(x=>/^\d+$/.test(x)),
     dir:e.QUALITY_DATA_DIR||'./data', schedule:e.QUALITY_SCHEDULE==='true',
     targetEnabled:e.QUALITY_TARGET_ENABLED==='true', port:Number(e.PORT||3000),
-    browser:e.QUALITY_BROWSER!=='false'
+    browser:e.QUALITY_BROWSER!=='false', browserRemote:e.QUALITY_BROWSER_REMOTE==='true',
+    browserWorkerToken:e.QUALITY_BROWSER_WORKER_TOKEN, browserControl:origin('QUALITY_BROWSER_CONTROL_URL')
   };
   return c;
 }
