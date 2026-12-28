@@ -76,3 +76,35 @@ test('CT-e real do gerador: escolha, revogação, processamento e duplicidade',a
     expect(db.averbacoes).toHaveLength(1);
   });
 });
+
+test('CNPJ alfanumérico e análise confirmada são isolados por chat e não duplicam pedido',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const before=process.env.TELEGRAM_ENV;
+    process.env.TELEGRAM_ENV='teste';
+    db.botContacts=[];db.telegramCompanyRequests=[];db.channelBlocks=[];
+    db.tenants=[{id:'prod-only',cnpj:'12ABC345000199',razao_social:'Nome sigiloso produção',role:'TRANSPORTADOR',
+      ambiente:'producao',status:'ATIVO',conta_ativada:true} as Tenant];
+    const chat=879;
+    const talk=(text:string,phone?:string,id=chat)=>handle({chat:id,name:'Ana',ref:'t',text,phone});
+    try{
+      expect(talk('','11999998888')).toContain('CNPJ');
+      expect(talk('errado')).toContain('inválido');
+      const prompt=talk('12.ABC.345/0001-99');
+      expect(prompt).toContain('solicitar análise');
+      expect(prompt).not.toContain('Nome sigiloso');
+      expect(talk('Não')).toContain('CNPJ');
+      expect(db.telegramCompanyRequests).toHaveLength(0);
+      expect(talk('12ABC345000199')).toContain('solicitar análise');
+      expect(talk('Sim')).toContain('pendente');
+      expect(talk('/start')).toContain('análise PENDENTE');
+      expect(talk('/empresa')).toContain('CNPJ');
+      expect(talk('12ABC345000199')).toContain('Já existe');
+      expect(db.telegramCompanyRequests).toHaveLength(1);
+      expect(db.botContacts).toHaveLength(0);
+      expect(canReceive(chat)).toBe(false);
+      expect(talk('/empresas',undefined,880)).toBe('CONTACT');
+      talk('','11988887777',880);
+      expect(talk('/empresas',undefined,880)).not.toContain('12ABC345000199');
+    }finally{if(before===undefined)delete process.env.TELEGRAM_ENV;else process.env.TELEGRAM_ENV=before}
+  });
+});

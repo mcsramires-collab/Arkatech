@@ -95,6 +95,7 @@ class DBStore {
   public supportTickets: SupportTicket[] = [];
   public supportMessages: SupportMessage[] = [];
   public botContacts: import('./channelAccess').Contact[] = [];
+  public telegramCompanyRequests: import('./channelAccess').TelegramCompanyRequest[] = [];
   public channelBlocks: import('./channelAccess').ChannelBlock[] = [];
   public telegramOffset = 0;
   public whatsappMessages: WhatsappMessage[] = [];
@@ -184,6 +185,7 @@ class DBStore {
         }));
         this.supportMessages = parsed.supportMessages || [];
         this.botContacts = parsed.botContacts || [];
+        this.telegramCompanyRequests = parsed.telegramCompanyRequests || [];
         this.channelBlocks = parsed.channelBlocks || [];
         this.telegramOffset = parsed.telegramOffset || 0;
         this.whatsappMessages = parsed.whatsappMessages || [];
@@ -290,6 +292,7 @@ class DBStore {
             supportTickets: this.supportTickets,
             supportMessages: this.supportMessages,
             botContacts: this.botContacts,
+            telegramCompanyRequests: this.telegramCompanyRequests,
             channelBlocks: this.channelBlocks,
             telegramOffset: this.telegramOffset,
             whatsappMessages: this.whatsappMessages,
