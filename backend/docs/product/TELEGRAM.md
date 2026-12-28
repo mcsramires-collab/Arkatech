@@ -117,7 +117,7 @@ Os controles ficam junto da mensagem, sem aplicativo externo. Em `@ArckatechHomo
 | Documento / averbação / protocolo | Selecione o filtro e digite apenas o identificador; não é necessário memorizar comandos. Últimos documentos oferece até cinco registros clicáveis. |
 | Outra consulta / cancelar | Retorne aos filtros ou ao menu. Comandos e respostas anteriores continuam disponíveis como alternativa. |
 
-A navegação usa botões inline e HTML escapado. O calendário e a busca são nativos ao chat; não há formulário web ou Mini App. O número de documento/protocolo ainda precisa ser informado se o item não estiver entre os recentes. O botão de anexo do Telegram continua sendo o caminho para enviar XML.
+A navegação usa botões inline e HTML escapado. Cores nativas (verde para confirmar, vermelho para cancelar, azul para ações principais) são exibidas conforme a versão do aplicativo Telegram. O calendário e a busca são nativos ao chat; não há formulário web ou Mini App. O número de documento/protocolo ainda precisa ser informado se o item não estiver entre os recentes. O botão de anexo do Telegram continua sendo o caminho para enviar XML.
 
 ### Smoke de homologação após o deploy
 

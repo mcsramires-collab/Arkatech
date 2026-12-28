@@ -92,6 +92,7 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       expect(await say('/start')).toContain('contato');
       expect(await next({contact:{user_id:19871,phone_number:'5511999998888'}})).toContain('CNPJ');
       expect(await say(a.cnpj)).toContain('Empresa A');
+      expect(buttons().find((b:any)=>b.text.includes('Sim, confirmar'))?.style).toBe('success');
       const confirm=button('Sim, confirmar');
       expect(await tap('',confirm,19872)).toBe('');expect(acks.at(-1).show_alert).toBe(true);
       expect(await tap('',confirm)).toContain('pendente');

@@ -364,7 +364,11 @@ export function buttonsFor(chat:number){
   expireSessions();
   const s=sessions.get(chat);if(!s)return undefined;
   const nonce=randomBytes(12).toString('hex'),actions:string[]=[];
-  const rows=rowsFor(chat,s).map(row=>row.map(([text,action])=>({text,callback_data:nonce+':'+(actions.push(action)-1)})));
+  const rows=rowsFor(chat,s).map(row=>row.map(([text,action])=>{
+    const style=action==='Sim'||action==='ui:submit'||text.startsWith('☑️')?'success':
+      action==='/cancelar'?'danger':['/consultar','/enviar','ui:date','ui:recent'].includes(action)?'primary':undefined;
+    return {text,callback_data:nonce+':'+(actions.push(action)-1),...(style?{style}:{})};
+  }));
   s.ui={nonce,actions};
   return {inline_keyboard:rows};
 }
