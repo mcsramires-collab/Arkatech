@@ -45,6 +45,6 @@ export function messageHtml(s:string){
     const safe=escapeHtml(line);
     const field=/^(Empresa|CNPJ|Ambiente|Documento|Ramo|Apólice|Protocolo|Averbação|Data\/hora|Enviado por|Motivo|Código): (.*)$/.exec(line);
     if(field)return '<b>'+field[1]+':</b> '+(['Protocolo','Averbação'].includes(field[1])?'<code>'+escapeHtml(field[2])+'</code>':escapeHtml(field[2]));
-    return /^(✅|❌|⏳|⚠️|📋|🔎|🏢|📅|🕒|📄|🔐|🧪|📬)/u.test(line)?'<b>'+safe+'</b>':safe;
+    return /^(✅|❌|⏳|⚠️|📋|🔎|🏢|📅|🕒|📄|🔐|🧪|📬|🤝|👤|🛡️|💰|📎)/u.test(line)?'<b>'+safe+'</b>':safe;
   }).join('\n');
 }

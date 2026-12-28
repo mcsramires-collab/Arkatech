@@ -20,7 +20,7 @@ import { TestLabCatalogAuditService } from '../services/testLabCatalogAudit';
 import { PurgeService } from '../services/purgeService';
 import { AverbacaoService } from '../services/averbacao';
 import { sendActivationInviteEmail } from '../services/emailService';
-import { aplicarAcaoDelegada } from '../services/delegatedActions';
+import { aplicarAcaoDelegada, validatePolicyParties } from '../services/delegatedActions';
 import { BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacMiddleware';
 import pacote2109Router, { calcularStatusCadastro, seedPartnerHistory } from './adminPacote2109';
@@ -446,6 +446,9 @@ router.post('/policies', requirePermission('apolices', 'editar'), (req: Backoffi
     });
   }
 
+  const invalidParties=validatePolicyParties(insurer_id,broker_id);
+  if(invalidParties)return res.status(400).json({status:'erro',mensagem:invalidParties});
+
   const newPolicy: Policy = {
     id: `pol_${ramoNormalizado.toLowerCase()}_${Date.now()}`,
     numero_apolice,
@@ -480,6 +483,10 @@ router.put('/policies/:id', requirePermission('apolices', 'editar'), (req: Backo
   if (!policyPertenceAoAtor(req, res, id)) return;
 
   const { status, permitir_inativo_vencido, numero_apolice, ramo, insurer_id, broker_id, vigencia_inicio, vigencia_fim, lmi, codigo_interno_seguradora } = req.body;
+  if(broker_id!==undefined||(insurer_id!==undefined&&req.backoffice?.actor_type==='INTERNAL_USER')){
+    const invalidParties=validatePolicyParties(insurer_id!==undefined&&req.backoffice?.actor_type==='INTERNAL_USER'?insurer_id:policy.insurer_id,broker_id!==undefined?broker_id:policy.broker_id);
+    if(invalidParties)return res.status(400).json({status:'erro',mensagem:invalidParties});
+  }
   if (status !== undefined) policy.status = status;
   if (permitir_inativo_vencido !== undefined) policy.permitir_inativo_vencido = Boolean(permitir_inativo_vencido);
   if (numero_apolice !== undefined) policy.numero_apolice = numero_apolice;

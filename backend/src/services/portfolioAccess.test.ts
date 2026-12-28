@@ -3,9 +3,10 @@ import { pollOnce } from './telegram';
 import app from '../server';
 import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
+import { aplicarAcaoDelegada } from './delegatedActions';
 import type {AddressInfo} from 'net';
 import { actorFor, issueCode, consumeCode, decideLink, actorForLink, csvReport, saveFavorite, favorites, monitorSummary, deliverPortfolioNotifications, localDay } from './portfolioAccess';
-import { beginDraft, updateDraft, submitDraft, resolveManaged, publicDraft, analyzeDraft, readDocument } from './portfolioIntake';
+import { beginDraft, updateDraft, submitDraft, resolveManaged, publicDraft, analyzeDraft, readDocument, missingFields } from './portfolioIntake';
 import { handlePortfolio, portfolioMarkup, portfolioCallback } from './portfolioBot';
 import type { Tenant, TenantUser, RbacProfile, Policy, Averbacao, Insurer, Broker } from '../types';
 function setup(){
@@ -146,3 +147,85 @@ test('smoke HTTP pessoal e entrega de CSV via callback Telegram, sem chave inter
     }finally{mock.mockRestore();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()))}
   })}finally{if(prevSecret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=prevSecret;if(prevToken===undefined)delete process.env.TELEGRAM_BOT_TOKEN;else process.env.TELEGRAM_BOT_TOKEN=prevToken}
 },30000);
+
+const fullDraftFields={cnpj:'96872143000162',razao_social:'Transportadora HML',contato_nome:'Joana',contato_email:'joana@example.test',tipo_operacao:'transportador',ramo:'RCTR-C',numero_apolice:'HML-2026-000017',vigencia_inicio:'28/12/2026',vigencia_fim:'28/12/2027',lmi:'1.500.000,00'};
+test('cadastro direto bloqueia corretora líder ausente ou indisponível e não desloca decimais',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const {i,bind}=setup();bind(i,702);
+    const d=beginDraft(i,'I','CRIAR_CLIENTE');
+    updateDraft(i,d.id,fullDraftFields);
+    expect(d.fields).toMatchObject({tipo_operacao:'TRANSPORTADOR',ramo:'RCTRC',vigencia_inicio:'2026-12-28',lmi:'1500000.00'});
+    expect(missingFields(d)).toContain('leader');
+    await expect(submitDraft(i,d.id)).rejects.toThrow('corretora líder');
+    expect(db.tenants).toHaveLength(5);
+    expect(()=>updateDraft(i,d.id,{},'foreign')).toThrow();
+    updateDraft(i,d.id,{},'B');
+    const brokerTenant=db.tenants.find(t=>t.id==='br')!;
+    brokerTenant.status='INATIVO';
+    await expect(submitDraft(i,d.id)).rejects.toThrow('corretora líder');
+    expect(db.tenants).toHaveLength(5);
+    brokerTenant.status='ATIVO';
+    await submitDraft(i,d.id);
+    expect(d.status).toBe('APROVADO');
+    expect(db.policies.find(p=>p.id===d.result?.policyId)).toMatchObject({broker_id:'B',insurer_id:'I',lmi:1500000});
+  });
+});
+test('assessoria encaminha pedido, mas aprovação exige corretora líder não assessoria',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const {i,b,bind}=setup();bind(i,704);bind(b,705);
+    db.brokers[0].partner_type='ASSESSORIA';
+    db.tenants.push({...db.tenants.find(t=>t.id==='br')!,id:'br2',cnpj:'98617324000178'});
+    db.brokers.push({id:'B2',tenant_id:'br2',nome:'Líder HML',partner_type:'CORRETORA'} as Broker);
+    db.delegationPermissions.push({id:'dp2',broker_id:'B2',insurer_id:'I',action:'CRIAR_CLIENTE',requires_approval:true});
+    const d=beginDraft(b,'I','CRIAR_CLIENTE');expect(d.leaderId).toBeUndefined();
+    updateDraft(b,d.id,fullDraftFields);
+    await submitDraft(b,d.id);expect(d.status).toBe('PENDENTE');
+    await expect(resolveManaged(i,d.approvalId!,'APROVADO')).rejects.toThrow('corretora líder');
+    expect(()=>updateDraft(i,d.id,{},'B')).toThrow();
+    updateDraft(i,d.id,{},'B2');await resolveManaged(i,d.approvalId!,'APROVADO');
+    expect(db.policies.find(p=>p.id===d.result?.policyId)).toMatchObject({broker_id:'B2',assessoria_id:'B'});
+  });
+});
+test('jornada PDF, seletores, busca de corretora e confirmação monetária pelo bot',async()=>{
+  const previous=process.env.ENCRYPTION_KEY;process.env.ENCRYPTION_KEY=randomBytes(32).toString('hex');
+  try{await db.runTestLabEphemeral(async()=>{
+    const {i,bind}=setup(),link=bind(i,706);
+    const chat=706,act=(action:string)=>handlePortfolio({chat,action}),send=(text:string)=>handlePortfolio({chat,text});
+    await send('/gestao');await act('link:'+link.id);await act('new');
+    const upload=await act('insurer:I');
+    expect(upload.text).toContain('clipe');expect(upload.text).toContain('PDF');expect(upload.rows?.flat().some(([_,a])=>a.startsWith('draft:'))).toBe(true);
+    const d=db.portfolioDrafts[0];
+    const result=await handlePortfolio({chat,pdf:{filename:'apolice.pdf',buffer:minimalPdf(['APOLICE: HML-2026-000017','Segurado: Transportadora HML','CNPJ do Segurado: 96.872.143/0001-62','Ramo: 54 - RCTRC','LMI: R$ 1.500.000,00','LMG: R$ 2.000.000,00'])}});
+    expect(result.text).toContain('Corretora líder');expect(result.text).toContain('1.500.000,00');expect(d.fields.lmi).toBeUndefined();
+    expect(result.rows?.flat().some(([_,a])=>a==='submit')).toBe(false);
+    await act('leader');expect((await send('inexistente')).text).toContain('Nenhum resultado');
+    const search=await send('Corretora');expect(search.rows?.flat()).toContainEqual(['Corretora','leader:B']);
+    await act('leader:B');expect(d.leaderId).toBe('B');
+    await act('section:insured');
+    const ops=await act('field:tipo_operacao');expect(ops.rows?.flat()).toContainEqual(['Transportador','choice:TRANSPORTADOR']);
+    await act('choice:TRANSPORTADOR');expect(d.fields.tipo_operacao).toBe('TRANSPORTADOR');
+    await act('section:policy');
+    const ramos=await act('field:ramo');expect(ramos.rows?.flat().some(([_,a])=>a==='choice:RCDC')).toBe(true);
+    await act('choice:RCTRC');
+    const money=await act('field:lmi');expect(money.text).toContain('1.500.000,00');expect(money.rows?.flat().some(([_,a])=>a==='money:use')).toBe(true);
+    await act('money:use');expect(d.fields.lmi).toBe('1500000.00');
+    await act('field:lmi');const preview=await send('15.000,50');expect(preview.text).toContain('15.000,50');expect(d.fields.lmi).toBe('1500000.00');
+    await act('money:confirm');expect(d.fields.lmi).toBe('15000.50');
+    // Re-upload with LMG only cannot populate LMI or re-use a stale confirmation.
+    await handlePortfolio({chat,pdf:{filename:'proposta.pdf',buffer:minimalPdf(['PROPOSTA','Segurado: Transportadora HML','CNPJ do Segurado: 96.872.143/0001-62','Ramo: RC-DC','LMG: R$ 800.000,00'])}});
+    expect(d.fields.lmi).toBeUndefined();expect(d.limits?.lmg).toBe(800000);expect(d.fields.ramo).toBe('RCDC');
+    const lmg=await act('field:lmi');expect(lmg.text).toContain('não preenche automaticamente');expect(lmg.rows?.flat().some(([_,a])=>a==='money:use')).toBe(false);
+  })}finally{if(previous===undefined)delete process.env.ENCRYPTION_KEY;else process.env.ENCRYPTION_KEY=previous}
+},30000);
+
+test('serviço delegado comum não efetiva apólice sem seguradora e corretora líder válidas',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    setup();
+    const p={...fullDraftFields,tenant_id:'client',ramo:'RCTRC'};
+    expect(aplicarAcaoDelegada('CRIAR_CLIENTE','I','',p).ok).toBe(false);
+    expect(aplicarAcaoDelegada('CRIAR_APOLICE','ausente','B',p).ok).toBe(false);
+    db.brokers[0].partner_type='ASSESSORIA';
+    expect(aplicarAcaoDelegada('CRIAR_CLIENTE','I','B',p).ok).toBe(false);
+    expect(db.policies).toHaveLength(3);expect(db.tenants).toHaveLength(5);
+  });
+});
