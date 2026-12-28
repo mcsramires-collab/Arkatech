@@ -62,3 +62,6 @@ jobs:
       - name: Browser UI contract and missing-anchor guard (synthetic fixture)
         run: |
           docker compose -f docker-compose.browser.yml run -T --rm --no-deps browser node --input-type=module < scripts/insurer-browser-smoke.mjs
+      - name: Cargo activation contract and terms (synthetic fixture)
+        run: |
+          docker compose -f docker-compose.browser.yml run -T --rm --no-deps browser node --input-type=module < scripts/activation-browser-smoke.mjs
