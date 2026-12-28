@@ -1,3 +1,4 @@
+import { resolveRcvInput } from '../services/rcvInputService';
 import { Router, Response } from 'express';
 import { authMiddleware, AuthenticatedRequest } from '../middleware/authMiddleware';
 import { checkActivated } from '../services/accountActivation';
@@ -117,7 +118,7 @@ router.post('/:id/reprocess', authMiddleware, (req: AuthenticatedRequest, res: R
     });
   }
 
-  const policies = ConnectorFiscalService.resolveAutomaticPolicies(tenantId, parsed.tipoDocumento, parsed.dataEmissao);
+  const policies = ConnectorFiscalService.resolveAutomaticPolicies(tenantId, parsed.tipoDocumento, parsed.dataEmissao, resolveRcvInput(parsed,req.body?.rcv_context ?? original.rcv_input_context));
   const appBaseUrl = `${req.protocol}://${req.get('host')}`;
   const [result] = DocumentIngestionService.processXmlBatch({
     tenant_id: tenantId,
@@ -126,6 +127,7 @@ router.post('/:id/reprocess', authMiddleware, (req: AuthenticatedRequest, res: R
     files: [{
       filename: original.original_filename ?? `reprocess-${original.id}.xml`,
       xml_content: raw.content_xml,
+      rcv_context: req.body?.rcv_context ?? original.rcv_input_context,
       capture_mode: original.capture_mode,
       connector_id: original.connector_id,
       external_id: `REPROCESS:${original.id}:${Date.now()}`
@@ -144,3 +146,4 @@ router.post('/:id/reprocess', authMiddleware, (req: AuthenticatedRequest, res: R
 });
 
 export default router;
+

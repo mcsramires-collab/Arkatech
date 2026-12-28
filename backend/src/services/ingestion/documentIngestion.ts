@@ -32,6 +32,7 @@ export interface XmlBatchItem {
   nsu?: string;
   connector_id?: string;
   external_id?: string;
+  rcv_context?: AverbacaoRequestDTO['rcv_context'];
 }
 
 export interface PolicyTarget {
@@ -136,6 +137,7 @@ export class DocumentIngestionService {
     connector_id?: string;
     external_id?: string;
     policy_ids_attempted?: string[];
+    rcv_context?: AverbacaoRequestDTO['rcv_context'];
   }): { record: FiscalDocument; parsed?: ReturnType<typeof XMLParserService.parse> } {
     const now = new Date().toISOString();
     const raw = RawDocumentService.store(params.xml_content, params.tenant_id);
@@ -168,7 +170,12 @@ export class DocumentIngestionService {
       if (!sameRaw && !sameExternalIdentity && !sameFiscalIdentity) return false;
 
       // Se surgiu uma apólice nova ainda não tentada, o documento deve poder ser reprocessado.
-      return requestedPolicies.every((policyId) => item.policy_ids_attempted.includes(policyId));
+      return requestedPolicies.every((policyId) => {
+        if (!item.policy_ids_attempted.includes(policyId)) return false;
+        // Uma recusa no 59 não impede nova tentativa corrigida, mesmo se a origem 54/55 foi aceita.
+        const matching = dbStore.averbacoes.filter(a => item.averbacao_ids.includes(a.id) && a.policy_id === policyId);
+        return !matching.length || matching.some(a => ['SUCESSO','PENDENTE_ENVIO','PENDENTE_APROVACAO'].includes(a.status));
+      });
     });
 
     const record: FiscalDocument = {
@@ -191,6 +198,7 @@ export class DocumentIngestionService {
       connector_id: params.connector_id,
       external_id: params.external_id,
       policy_ids_attempted: requestedPolicies,
+      rcv_input_context: params.rcv_context,
       averbacao_ids: duplicate?.averbacao_ids ?? [],
       codigo_resultado: duplicate ? 'DUPLICATE_INGESTION' : undefined,
       mensagem_resultado: duplicate
@@ -228,14 +236,12 @@ export class DocumentIngestionService {
     tenantId: string,
     response: AverbacaoResponseDTO
   ): AverbacaoResponseDTO {
-    if (!response.averbacao_id || (response.status !== 'sucesso' && response.status !== 'aviso')) {
-      return response;
-    }
+    if (!response.averbacao_id || response.status === 'erro') return response;
 
     const tenant = dbStore.tenants.find((item) => item.id === tenantId);
     const averbacao = dbStore.averbacoes.find((item) => item.id === response.averbacao_id);
-    if (!tenant || !averbacao) return response;
-    if (tenant.ambiente !== 'producao' || averbacao.tp_amb_sefaz === 2) return response;
+    if (!tenant || !averbacao || (response.status==='pendente' && averbacao.status!=='PENDENTE_ENVIO')) return response;
+    if (tenant.ambiente !== 'producao' || averbacao.tp_amb_sefaz === 2 || averbacao.protocolo_seguradora) return response;
 
     const policy = dbStore.policies.find((item) => item.id === averbacao.policy_id);
     if (!policy) {
@@ -284,7 +290,7 @@ export class DocumentIngestionService {
     if (!rcvContext || !response.averbacao_id) return;
     const record = dbStore.averbacoes.find((item) => item.id === response.averbacao_id);
     if (!record) return;
-    record.rcv_input_context = rcvContext;
+    record.rcv_input_context = record.rcv_input_context ?? rcvContext;
     dbStore.persist();
   }
 
@@ -298,7 +304,7 @@ export class DocumentIngestionService {
     if (!policy || (policy.ramo !== 'RCTRC' && policy.ramo !== 'RCDC')) return;
 
     try {
-      RCVReplicationService.replicateFromAccepted(source.id);
+      RCVReplicationService.replicateSafely(source.id);
     } catch (error) {
       // A averbação 54/55 já foi aceita e não pode ser revertida por falha da réplica 59.
       console.error('[rcv] Falha ao replicar 54/55 para 59 no fluxo síncrono.', error);
@@ -353,6 +359,7 @@ export class DocumentIngestionService {
     } = input;
 
     const { record: document, parsed } = this.prepareFiscalDocument({
+      rcv_context: input.rcv_context,
       tenant_id: input.tenant_id,
       source,
       capture_mode,
@@ -361,10 +368,18 @@ export class DocumentIngestionService {
       nsu,
       connector_id,
       external_id,
-      policy_ids_attempted: input.policy_id ? [input.policy_id] : []
+      policy_ids_attempted: input.policy_id ? [input.policy_id] : dbStore.policies.filter(p => p.tenant_id === input.tenant_id && p.ramo === input.ramo).map(p=>p.id)
     });
 
     if (document.status === 'DUPLICADO') {
+      if(input.ramo==='RCV') {
+        const prior = dbStore.averbacoes.find(a=>document.averbacao_ids.includes(a.id) &&
+          (input.policy_id ? a.policy_id===input.policy_id : dbStore.policies.some(p=>p.id===a.policy_id && p.ramo==='RCV'))
+          && ['SUCESSO','PENDENTE_ENVIO'].includes(a.status));
+        if(prior) return {status:prior.status==='SUCESSO'?'sucesso':'pendente',codigo:prior.codigo_resposta,
+          mensagem:prior.mensagem_resposta,averbacao_id:prior.id,numero_averbacao:prior.numero_averbacao,
+          protocolo_interno_averbacao:prior.protocolo_interno_averbacao,protocolo_seguradora:prior.protocolo_seguradora,timestamp:prior.timestamp};
+      }
       return {
         status: 'aviso',
         codigo: 'DUPLICATE_INGESTION',
@@ -408,6 +423,7 @@ export class DocumentIngestionService {
     return input.files.map((file) => {
       const { record: document, parsed } = this.prepareFiscalDocument({
         tenant_id: input.tenant_id,
+        rcv_context: file.rcv_context,
         source: input.source,
         capture_mode: file.capture_mode,
         xml_content: file.xml_content,
@@ -476,14 +492,19 @@ export class DocumentIngestionService {
       }
 
       const rawResponses: AverbacaoResponseDTO[] = [];
-      const tentativas = input.policies.map((policy) => {
+      const tentativas: BatchIngestionAttempt[] = [];
+      // A tentativa 59 já produzida pela aceitação de 54/55 deve aparecer no retorno;
+      // se também selecionada explicitamente, não reenvia a mesma tentativa neste lote.
+      for (const policy of [...input.policies].sort((a,b)=>Number(a.ramo==='RCV')-Number(b.ramo==='RCV'))) {
+        if (tentativas.some(t=>t.policy_id===policy.id)) continue;
         const internalResult = AverbacaoService.process(
           {
             tenant_id: input.tenant_id,
             ramo: policy.ramo,
             policy_id: policy.id,
             xml_content: file.xml_content,
-            raw_xml_id: document.raw_xml_id
+            raw_xml_id: document.raw_xml_id,
+            rcv_context: file.rcv_context
           },
           input.app_base_url
         );
@@ -491,7 +512,7 @@ export class DocumentIngestionService {
         this.replicateAcceptedSource(resultado);
         rawResponses.push(resultado);
 
-        return {
+        tentativas.push({
           policy_id: policy.id,
           numero_apolice: policy.numero_apolice,
           ramo: policy.ramo,
@@ -501,8 +522,18 @@ export class DocumentIngestionService {
           averbacao_id: resultado.averbacao_id,
           numero_averbacao: resultado.numero_averbacao,
           variaveis_faltantes: resultado.variaveis_faltantes
-        };
-      });
+        });
+        for (const target of dbStore.averbacoes.filter(a=>Boolean(resultado.averbacao_id) && a.replicated_from_averbacao_id===resultado.averbacao_id &&
+          a.tenant_id===input.tenant_id && !tentativas.some(t=>t.policy_id===a.policy_id))) {
+          const p=dbStore.policies.find(p=>p.id===target.policy_id);
+          if (!p) continue;
+          const status=target.status==='SUCESSO'?'sucesso':target.status.startsWith('PENDENTE')?'pendente':'erro';
+          const response:AverbacaoResponseDTO={status,codigo:target.codigo_resposta,mensagem:target.mensagem_resposta,
+            averbacao_id:target.id,numero_averbacao:target.numero_averbacao};
+          rawResponses.push(response);
+          tentativas.push({policy_id:p.id,numero_apolice:p.numero_apolice,ramo:p.ramo,...response});
+        }
+      }
 
       this.finishFiscalDocument(document, this.consolidateBatchStatus(rawResponses), rawResponses);
 
@@ -520,4 +551,5 @@ export class DocumentIngestionService {
     });
   }
 }
+
 

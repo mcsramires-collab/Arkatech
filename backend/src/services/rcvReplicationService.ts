@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
 import { AverbacaoService, type AverbacaoResponseDTO } from './averbacao';
 import { XMLParserService } from './xmlParser';
+import { InsurerDispatchService } from './insurerDispatchService';
 import { validatePolicyDocumentDate } from './policyValidity';
 import { normalizeAlphanumeric } from '../utils/cnpj';
 import type {
@@ -40,17 +41,9 @@ function latestConfig(policyId: string): RCVPolicyConfigVersion | undefined {
     .sort((a, b) => b.version - a.version)[0];
 }
 
-function acceptedDocumentLabel(tipo: TipoDocumento): RCVTipoDocumentoAceito {
-  if (tipo === 'CTE') return 'CT-e';
-  if (tipo === 'NFE') return 'NF-e';
-  if (tipo === 'MDFE') return 'MDF-e';
-  return 'Documentos não fiscais';
-}
-
 function sameFiscalDocument(a: Averbacao, b: Averbacao): boolean {
   return (
-    normalizeAlphanumeric(a.chave_documento) === normalizeAlphanumeric(b.chave_documento) &&
-    a.protocolo_aceitacao_sefaz === b.protocolo_aceitacao_sefaz
+    normalizeAlphanumeric(a.chave_documento) === normalizeAlphanumeric(b.chave_documento)
   );
 }
 
@@ -178,6 +171,41 @@ export class RCVReplicationService {
    * Qualquer resultado do 59 é independente: este método nunca altera status, número,
    * protocolo ou timestamp da averbação de origem.
    */
+  static replicateSafely(sourceId: string): RCVReplicationResult | undefined {
+    const source = dbStore.averbacoes.find(a => a.id === sourceId);
+    if (!source || source.status !== 'SUCESSO') return;
+    const tenant = dbStore.tenants.find(t=>t.id===source.tenant_id);
+    if (tenant?.ambiente === 'producao' && source.tp_amb_sefaz !== 2 && !source.protocolo_seguradora) return;
+    source.rcv_replication_retry_at = new Date().toISOString();
+    dbStore.persist();
+    try {
+      const result = this.replicateFromAccepted(sourceId);
+      if (result.target_averbacao_id) {
+        const target = dbStore.averbacoes.find(a=>a.id===result.target_averbacao_id);
+        if (target && !target.protocolo_seguradora && ['SUCESSO','PENDENTE_ENVIO'].includes(target.status)) {
+          InsurerDispatchService.queueValidatedAverbacao(target.id);
+        }
+      }
+      if (result.status === 'CREATED' && !result.target_averbacao_id) throw new Error('Tentativa RC-V sem registro persistido.');
+      if (result.status === 'SKIPPED_SOURCE_NOT_ACCEPTED') throw new Error('Dados de origem indisponíveis.');
+      delete source.rcv_replication_retry_at;
+      delete source.rcv_replication_error;
+      dbStore.persist();
+      return result;
+    } catch {
+      source.rcv_replication_error = 'Falha técnica de replicação RC-V; reprocessamento idempotente pendente.';
+      source.rcv_replication_retry_at = new Date(Date.now()+60_000).toISOString();
+      dbStore.persist();
+    }
+  }
+
+  static recoverDue(limit=20): number {
+    const due = dbStore.averbacoes.filter(a=>a.status==='SUCESSO' && a.rcv_replication_retry_at &&
+      Date.parse(a.rcv_replication_retry_at)<=Date.now()).slice(0,Math.max(1,Math.min(100,limit)));
+    for(const a of due) this.replicateSafely(a.id);
+    return due.length;
+  }
+
   static replicateFromAccepted(sourceAverbacaoId: string): RCVReplicationResult {
     const source = dbStore.averbacoes.find((item) => item.id === sourceAverbacaoId);
     if (!source || source.status !== 'SUCESSO') {
@@ -228,18 +256,6 @@ export class RCVReplicationService {
       };
     }
 
-    const label = acceptedDocumentLabel(source.tipo_documento);
-    if (!config.documentos_aceitos.includes(label)) {
-      // C-09 segue pendente: não inventamos uma "recusa" 59 para documento não habilitado.
-      return {
-        status: 'SKIPPED_DOCUMENT_TYPE_NOT_ACCEPTED',
-        source_averbacao_id: source.id,
-        target_policy_id: targetPolicy.id,
-        config_version_id: config.id,
-        config_version: config.version
-      };
-    }
-
     const alreadyReplicated = dbStore.averbacoes.find(
       (item) =>
         item.policy_id === targetPolicy.id &&
@@ -265,6 +281,8 @@ export class RCVReplicationService {
         ['SUCESSO', 'PENDENTE_ENVIO', 'PENDENTE_APROVACAO'].includes(item.status)
     );
     if (existingAccepted) {
+      attachToFiscalDocuments(source, existingAccepted);
+      dbStore.persist();
       return {
         status: 'REUSED_EXISTING',
         source_averbacao_id: source.id,
@@ -354,3 +372,4 @@ export class RCVReplicationService {
     };
   }
 }
+

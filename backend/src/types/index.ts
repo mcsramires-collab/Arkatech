@@ -253,6 +253,7 @@ export interface FiscalDocument {
   content_hash_sha256: string;
   raw_xml_id?: string;
   duplicate_of_id?: string;
+  rcv_input_context?: RCVInputContextDTO;
   original_filename?: string;
   tipo_documento?: TipoDocumento;
   chave_documento?: string;
@@ -432,6 +433,10 @@ export interface Averbacao {
   rcv_input_context?: RCVInputContextDTO;
   /** Contexto RC-V normalizado e auditável usado pelo Método B na própria apólice 59. */
   rcv_context?: RCVNormalizedInputContext;
+  rcv_config_version_id?: string;
+  rcv_accepted_at?: string;
+  rcv_replication_retry_at?: string;
+  rcv_replication_error?: string;
   /** Proveniência imutável da réplica 54/55 → 59. Ausente em averbações enviadas diretamente. */
   replicated_from_averbacao_id?: string;
   replicated_from_policy_id?: string;
@@ -451,6 +456,7 @@ export interface RecoverySession {
   policy_id: string;
   tipo_documento: TipoDocumento;
   raw_xml_content: string;
+  rcv_context?: RCVInputContextDTO;
   variaveis_faltantes: string[];
   expira_em: string;
   utilizada: boolean;
@@ -861,6 +867,8 @@ export interface RCVInputContextDTO {
    * Sem offset explícito, o literal é interpretado em America/Sao_Paulo.
    */
   boarding_datetime?: string;
+  /** Indicador de intenção RC-V, contrato Arckatech (não é tag fiscal SEFAZ). */
+  rcv_tag?: boolean;
   transport_type?: RCVTipoTransporte;
   plates?: string[];
   drivers?: string[];
@@ -955,7 +963,8 @@ export type RCVTripEventType =
   | 'DOCUMENT_UNLINKED'
   | 'TRIP_SUBSTITUTED'
   | 'TRIP_CANCELLED'
-  | 'MDFE_RECONCILIATION';
+  | 'MDFE_RECONCILIATION'
+  | 'MDFE_FISCALLY_CLOSED';
 
 /**
  * Viagem RC-V canônica. Nesta primeira etapa o source INFERRED é produzido pelo Método A;
@@ -981,6 +990,9 @@ export interface RCVTrip {
   reference_source?: RCVTripReferenceSource;
   manifest_averbacao_id?: string;
   manifest_document_key?: string;
+  manifest_fiscal_status?: 'ENCERRADO';
+  manifest_fiscal_closed_at?: string;
+  manifest_fiscal_closure_protocol?: string;
   config_version_id: string;
   config_version: number;
   first_acceptance_at: string;
@@ -1241,4 +1253,5 @@ export interface PartnerChangeNotification {
   created_at: string;
   respondido_em?: string;
 }
+
 

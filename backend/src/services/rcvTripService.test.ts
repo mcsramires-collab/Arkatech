@@ -111,6 +111,7 @@ function accepted(params: {
       numeroDocumento: params.id,
       valorCarga: 1000,
       dataEmissao: params.emission,
+      ...(type === 'MDFE' ? { mdfeBoardingDatetime: params.emission, mdfeTpEmit: '1', mdfeTpTransp: '1' } : {}),
       dataAutorizacaoSefaz: params.authorization,
       ufOrigem: params.originUf ?? 'SP',
       ufDestino: params.destinationUf ?? 'SP',
@@ -681,3 +682,4 @@ describe('RCVTripService — método A', () => {
     });
   });
 });
+

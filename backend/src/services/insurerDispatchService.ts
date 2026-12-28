@@ -131,9 +131,11 @@ function markFiscalDocument(
 ): void {
   for (const document of dbStore.fiscalDocuments) {
     if (!document.averbacao_ids.includes(averbacaoId)) continue;
-    document.status = status;
-    document.codigo_resultado = codigo;
-    document.mensagem_resultado = mensagem;
+    const related = dbStore.averbacoes.filter(a=>document.averbacao_ids.includes(a.id));
+    document.status = related.some(a=>a.status==='SUCESSO') ? 'AVERBADO' :
+      related.some(a=>a.status==='PENDENTE_ENVIO'||a.status==='PENDENTE_APROVACAO') ? 'PENDENTE' : status;
+    document.codigo_resultado = related.length > 1 ? related.map(a=>a.codigo_resposta).join(',') : codigo;
+    document.mensagem_resultado = related.length > 1 ? related.map(a=>a.mensagem_resposta).join(' | ') : mensagem;
     document.processed_at = new Date().toISOString();
   }
 }
@@ -217,7 +219,7 @@ export class InsurerDispatchService {
     if (!averbacao) return undefined;
     const policy = dbStore.policies.find((item) => item.id === averbacao.policy_id);
     const tenant = dbStore.tenants.find((item) => item.id === averbacao.tenant_id);
-    if (!policy || !tenant) return averbacao;
+    if (!policy || !tenant || averbacao.protocolo_seguradora) return averbacao;
     if (tenant.ambiente !== 'producao' || averbacao.tp_amb_sefaz === 2) return averbacao;
     if (averbacao.status !== 'SUCESSO' && averbacao.status !== 'PENDENTE_ENVIO') return averbacao;
 
@@ -296,7 +298,25 @@ export class InsurerDispatchService {
     failed: number;
     blocked: number;
   }> {
+    // Recupera o intervalo entre a persistência do aceite interno e o enfileiramento.
+    const existing = readOutbox();
+    for (const a of dbStore.averbacoes.filter(a=>a.status==='PENDENTE_ENVIO' && a.ambiente==='producao' &&
+      a.tp_amb_sefaz!==2 && !existing.some(e=>e.averbacao_id===a.id)).slice(0,limit)) {
+      this.queueValidatedAverbacao(a.id);
+    }
     const snapshot = readOutbox();
+    // ACK persistido no outbox antes de um reinício: não reenvia a seguradora.
+    for(const d of snapshot.filter(e=>e.status==='CONFIRMED' && e.external_reference && e.confirmed_at)) {
+      const a=dbStore.averbacoes.find(a=>a.id===d.averbacao_id && a.status==='PENDENTE_ENVIO');
+      if(!a) continue;
+      const p=dbStore.policies.find(p=>p.id===a.policy_id);
+      a.status='SUCESSO'; a.protocolo_seguradora=d.external_reference; a.numero_averbacao=d.external_number;
+      a.rcv_accepted_at=d.confirmed_at; a.codigo_resposta='SUC-2000'; a.mensagem_resposta='Averbação confirmada pela seguradora (ACK recuperado).';
+      if(p?.ramo==='RCTRC'||p?.ramo==='RCDC') a.rcv_replication_retry_at=d.confirmed_at;
+      markFiscalDocument(a.id,'AVERBADO',a.codigo_resposta,a.mensagem_resposta);
+      dbStore.persist();
+      if(p?.ramo==='RCV') RCVTripService.confirmAcceptedAverbacao(a.id,d.confirmed_at);
+    }
     const nowMs = Date.now();
     const staleSendingCutoff = nowMs - Math.max(60_000, REQUEST_TIMEOUT_MS * 2);
     const due = snapshot
@@ -388,6 +408,8 @@ export class InsurerDispatchService {
             persistDispatch(item);
 
             averbacao.status = 'SUCESSO';
+            averbacao.rcv_accepted_at = item.confirmed_at;
+            if (policy.ramo === 'RCTRC' || policy.ramo === 'RCDC') averbacao.rcv_replication_retry_at = item.confirmed_at;
             if (externalNumber) averbacao.numero_averbacao = externalNumber;
             averbacao.protocolo_seguradora = externalReference;
             averbacao.codigo_resposta = body.codigo || 'SUC-2000';
@@ -412,15 +434,7 @@ export class InsurerDispatchService {
               }
             } else if (policy.ramo === 'RCTRC' || policy.ramo === 'RCDC') {
               try {
-                const replication = RCVReplicationService.replicateFromAccepted(averbacao.id);
-                if (replication.target_averbacao_id) {
-                  const target = dbStore.averbacoes.find(
-                    (record) => record.id === replication.target_averbacao_id
-                  );
-                  if (target?.status === 'SUCESSO') {
-                    this.queueValidatedAverbacao(target.id);
-                  }
-                }
+                RCVReplicationService.replicateSafely(averbacao.id);
               } catch (error) {
                 // O ACK 54/55 é definitivo; falha na réplica 59 não pode revertê-lo.
                 console.error('[rcv] Falha ao replicar 54/55 para 59 após ACK externo.', error);
@@ -495,3 +509,4 @@ export class InsurerDispatchService {
     return { processed: due.length, confirmed, retried, failed, blocked };
   }
 }
+

@@ -1,3 +1,4 @@
+import { captureRcvPublications, type RCVTripPublication } from './rcvPublicationService';
 import fs from 'fs';
 import { AsyncLocalStorage } from 'async_hooks';
 import path from 'path';
@@ -119,6 +120,7 @@ class DBStore {
   public rcvTripDocumentLinks: RCVTripDocumentLink[] = [];
   public rcvTripEvents: RCVTripEvent[] = [];
   public rcvMdfeReferences: RCVMdfeReference[] = [];
+  public rcvPublications: RCVTripPublication[] = [];
 
   // Por padrão, grava dentro da própria pasta de build (comportamento antigo, ok para dev local).
   // Em produção, defina a env var DATA_DIR apontando para um diretório com volume persistente
@@ -178,6 +180,7 @@ class DBStore {
         this.rcvTripDocumentLinks = parsed.rcvTripDocumentLinks || [];
         this.rcvTripEvents = parsed.rcvTripEvents || [];
         this.rcvMdfeReferences = parsed.rcvMdfeReferences || [];
+        this.rcvPublications = parsed.rcvPublications || [];
         this.delegationExceptions = parsed.delegationExceptions || [];
         this.policyCoverageValues = parsed.policyCoverageValues || [];
         this.supportTickets = (parsed.supportTickets || []).map((ticket: any) => ({
@@ -249,8 +252,10 @@ class DBStore {
       if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
       }
+      captureRcvPublications(this);
+      const tempPath = this.filePath + '.tmp';
       fs.writeFileSync(
-        this.filePath,
+        tempPath,
         JSON.stringify(
           {
             tenants: this.tenants,
@@ -293,6 +298,7 @@ class DBStore {
             rcvTripDocumentLinks: this.rcvTripDocumentLinks,
             rcvTripEvents: this.rcvTripEvents,
             rcvMdfeReferences: this.rcvMdfeReferences,
+            rcvPublications: this.rcvPublications,
             delegationExceptions: this.delegationExceptions,
             policyCoverageValues: this.policyCoverageValues,
             supportTickets: this.supportTickets,
@@ -312,6 +318,7 @@ class DBStore {
         ),
         'utf-8'
       );
+      fs.renameSync(tempPath, this.filePath);
     } catch (err) {
       console.error('Erro ao salvar no data_store.json:', err);
     }
@@ -717,6 +724,11 @@ class DBStore {
           'Fale com sua seguradora/corretora para avaliar uma exceção, ou verifique se a data de embarque informada está correta.',
         updated_at: new Date().toISOString()
       },
+      { id: uuidv4(), codigo: 'ERR-RCV-054-DOCUMENTO', tipo: 'erro', categoria: 'APOLICE', texto_padrao: 'RC-V: tipo de documento não habilitado na apólice.', texto_customizado: 'RC-V: tipo de documento não habilitado na apólice.', placeholders: [], updated_at: new Date().toISOString() },
+      { id: uuidv4(), codigo: 'ERR-RCV-049-UF', tipo: 'erro', categoria: 'APOLICE', texto_padrao: 'RC-V: informe UF de origem e de destino válidas.', texto_customizado: 'RC-V: informe UF de origem e de destino válidas.', placeholders: [], updated_at: new Date().toISOString() },
+      { id: uuidv4(), codigo: 'ERR-RCV-033-TAG', tipo: 'erro', categoria: 'APOLICE', texto_padrao: 'RC-V: a apólice exige o indicador RC-V.', texto_customizado: 'RC-V: a apólice exige o indicador RC-V.', placeholders: [], updated_at: new Date().toISOString() },
+      { id: uuidv4(), codigo: 'ERR-RCV-008-HORARIO', tipo: 'erro', categoria: 'APOLICE', texto_padrao: 'RC-V: horário de referência ausente ou inválido.', texto_customizado: 'RC-V: horário de referência ausente ou inválido.', placeholders: [], updated_at: new Date().toISOString() },
+      { id: uuidv4(), codigo: 'ERR-RCV-CONFIG', tipo: 'erro', categoria: 'APOLICE', texto_padrao: 'RC-V: configuração de composição não cadastrada.', texto_customizado: 'RC-V: configuração de composição não cadastrada.', placeholders: [], updated_at: new Date().toISOString() },
       {
         id: uuidv4(),
         codigo: 'ERR-RCV-046',
@@ -1363,4 +1375,5 @@ export const dbStore = new Proxy(rootStore, {
     return Reflect.set(labStorage.getStore() ?? target, key, value);
   }
 });
+
 

@@ -1,3 +1,4 @@
+import { resolveRcvInput } from '../services/rcvInputService';
 import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import { authMiddleware, AuthenticatedRequest } from '../middleware/authMiddleware';
@@ -134,7 +135,7 @@ router.post('/documents', authMiddleware, async (req: AuthenticatedRequest, res:
       continue;
     }
 
-    const policies = ConnectorFiscalService.resolveAutomaticPolicies(tenantId, parsed.tipoDocumento, parsed.dataEmissao);
+    const policies = ConnectorFiscalService.resolveAutomaticPolicies(tenantId, parsed.tipoDocumento, parsed.dataEmissao, resolveRcvInput(parsed,document.rcv_context));
     const notConfigured = allTenantPolicies.length > 0 && policies.length === 0;
 
     const [ingestion] = DocumentIngestionService.processXmlBatch({
@@ -144,6 +145,7 @@ router.post('/documents', authMiddleware, async (req: AuthenticatedRequest, res:
       files: [{
         filename: `TMS-${sourceSystem}-${externalId}`,
         xml_content: content,
+        rcv_context: document.rcv_context,
         capture_mode: 'INTEGRATION',
         external_id: `${sourceSystem}:${externalId}`
       }],
@@ -187,4 +189,5 @@ router.post('/documents', authMiddleware, async (req: AuthenticatedRequest, res:
 });
 
 export default router;
+
 

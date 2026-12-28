@@ -1,3 +1,4 @@
+import { resolveRcvInput } from '../services/rcvInputService';
 import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import { whatsappIntegrationMiddleware } from '../middleware/whatsappIntegrationMiddleware';
@@ -234,7 +235,7 @@ router.post('/inbound', async (req, res: Response) => {
       const policies = ConnectorFiscalService.resolveAutomaticPolicies(
         tenant.id,
         parsed.tipoDocumento,
-        parsed.dataEmissao
+        parsed.dataEmissao, resolveRcvInput(parsed)
       );
       const notConfigured = allTenantPolicies.length > 0 && policies.length === 0;
 
@@ -379,4 +380,5 @@ router.post('/outbox/:id/status', (req, res: Response) => {
 });
 
 export default router;
+
 

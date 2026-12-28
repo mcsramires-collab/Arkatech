@@ -7,6 +7,8 @@ import { dbStore } from './dbStore';
 import { RawDocumentService } from './rawDocumentService';
 import { NotificationService } from './notificationService';
 import { XMLParserService } from './xmlParser';
+import { RCVTripService } from './rcvTripService';
+import { parseCanonicalBoarding } from './rcvMethodB';
 
 export interface FiscalEventInput {
   nsu?: string;
@@ -97,6 +99,28 @@ export class FiscalEventService {
       };
     }
 
+    if (parsed.tipoEvento === '110112' && parsed.mdfeEvent) {
+      const key = normalizeAlphanumeric(parsed.chaveDocumentoCancelado);
+      const registeredAt = parsed.eventRegistrationAt && parseCanonicalBoarding(parsed.eventRegistrationAt)?.instant_utc;
+      const confirmed = ['135','134'].includes(parsed.eventStatus ?? '') &&
+        Boolean(parsed.eventRegistrationProtocol && registeredAt) &&
+        normalizeAlphanumeric(parsed.eventReturnKey) === key && parsed.eventReturnType === '110112' &&
+        [1,2].includes(parsed.eventEnvironment ?? 0);
+      const ids = confirmed ? RCVTripService.applyMdfeFiscalClosure(connector.tenant_id, key, parsed.eventRegistrationProtocol!, registeredAt!, parsed.eventEnvironment) : [];
+      const record: FiscalEvent = {
+        id: uuidv4(), tenant_id: connector.tenant_id, connector_id: connector.id, provider,
+        nsu: event.nsu, tipo_evento: parsed.tipoEvento, chave_documento: key,
+        status: !confirmed ? 'ERRO' : ids.length ? 'PROCESSADO' : 'IGNORADO',
+        content_hash_sha256: hash, raw_xml_id: raw.id, averbacao_ids: ids,
+        mensagem: !confirmed ? 'Encerramento MDF-e sem retorno fiscal confirmado.' :
+          ids.length ? 'Encerramento fiscal registrado; viagem e vínculos preservados.' : 'Encerramento fiscal recebido sem manifesto RC-V correspondente; aguardando vínculo.',
+        received_at: now, processed_at: now
+      };
+      dbStore.fiscalEvents.unshift(record);
+      dbStore.persist();
+      return { fiscal_event_id: record.id, status: record.status, tipo_evento: record.tipo_evento,
+        chave_documento: key, averbacao_ids: ids, mensagem: record.mensagem };
+    }
     if (parsed.tipoEvento !== '110111') {
       const record: FiscalEvent = {
         id: uuidv4(),
@@ -206,3 +230,4 @@ export class FiscalEventService {
     };
   }
 }
+

@@ -1,3 +1,5 @@
+import { resolveRcvInput } from './rcvInputService';
+import type { RCVInputContextDTO } from '../types';
 import {
   Connector,
   FiscalCaptureMode,
@@ -19,6 +21,7 @@ export interface ConnectorFiscalDocumentInput {
   nsu?: string;
   external_id?: string;
   xml: string;
+  rcv_context?: RCVInputContextDTO;
 }
 
 export interface ConnectorFiscalDocumentResult {
@@ -58,9 +61,17 @@ export class ConnectorFiscalService {
    * aceita o tipo do documento. Isso formaliza a regra documento → ramo/apólice em vez de
    * simplesmente tentar RCTR-C, RC-DC e RC-V para todo XML recebido.
    */
-  static resolveAutomaticPolicies(tenantId: string, tipoDocumento: TipoDocumento, documentDate?: unknown): PolicyTarget[] {
+  static resolveAutomaticPolicies(tenantId: string, tipoDocumento: TipoDocumento, documentDate?: unknown, rcvContext?: RCVInputContextDTO): PolicyTarget[] {
     const policies = dbStore.policies.filter(
-      (policy) => policy.tenant_id === tenantId && policyAcceptsDocument(policy.id, tipoDocumento)
+      (policy) => {
+        if (policy.tenant_id !== tenantId) return false;
+        const config = policy.ramo==='RCV' ? dbStore.rcvPolicyConfigVersions.filter(c=>c.policy_id===policy.id).sort((a,b)=>b.version-a.version)[0] : undefined;
+        if (!config) return policyAcceptsDocument(policy.id,tipoDocumento);
+        // MDF-e chega diretamente. Outros documentos entram pela réplica após o aceite
+        // da origem OU pela tag explícita; não há envio 59 automático sem intenção.
+        if (tipoDocumento==='MDFE') return config.documentos_aceitos.includes('MDF-e');
+        return config.exigir_tag_rcv && rcvContext?.rcv_tag===true;
+      }
     );
 
     return RAMOS.flatMap((ramo) => {
@@ -121,7 +132,7 @@ export class ConnectorFiscalService {
 
       const policies =
         tipoDocumento && !providerMismatch && !outboundNotAuthorized
-          ? this.resolveAutomaticPolicies(params.connector.tenant_id, tipoDocumento, parsedDocument?.dataEmissao)
+          ? this.resolveAutomaticPolicies(params.connector.tenant_id, tipoDocumento, parsedDocument?.dataEmissao, parsedDocument ? resolveRcvInput(parsedDocument,document.rcv_context) : undefined)
           : [];
 
       const reference = document.nsu ?? document.external_id ?? 'outbound';
@@ -145,6 +156,7 @@ export class ConnectorFiscalService {
         files: [{
           filename: `${params.provider}-${reference}.xml`,
           xml_content: document.xml,
+          rcv_context: document.rcv_context,
           capture_mode: params.capture_mode,
           nsu: document.nsu,
           connector_id: params.connector.id,
@@ -191,3 +203,4 @@ export class ConnectorFiscalService {
     return results;
   }
 }
+

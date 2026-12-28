@@ -370,15 +370,17 @@ describe('RC-V RF-RCV-032 — replicação automática 54/55 → 59', () => {
     });
   });
 
-  it('documento não habilitado no 59 é ignorado sem inventar recusa C-09', async () => {
+  it('documento não habilitado no 59 registra recusa independente C-09', async () => {
     await dbStore.runTestLabEphemeral(async () => {
       seed({ config: rcvSettings({ documentos: ['NF-e'] }) });
       const source = acceptSource({ ramo: 'RCTRC' });
 
       const result = RCVReplicationService.replicateFromAccepted(source.id);
 
-      expect(result.status).toBe('SKIPPED_DOCUMENT_TYPE_NOT_ACCEPTED');
-      expect(dbStore.averbacoes.filter((item) => item.policy_id === 'policy-rcv')).toHaveLength(0);
+      expect(result.status).toBe('CREATED');
+      expect(result.target_response?.codigo).toBe('ERR-RCV-054-DOCUMENTO');
+      expect(dbStore.averbacoes.filter((item) => item.policy_id === 'policy-rcv')).toHaveLength(1);
+      expect(source.status).toBe('SUCESSO');
       expect(dbStore.rcvTrips).toHaveLength(0);
     });
   });
@@ -493,3 +495,4 @@ describe('RC-V RF-RCV-032 — replicação automática 54/55 → 59', () => {
     });
   });
 });
+
