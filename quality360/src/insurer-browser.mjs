@@ -39,7 +39,7 @@ async function login(p,origin,t){
 }
 async function anchorRow(p,origin,a){
   await go(p,origin,'/segurados/consultar');
-  await p.getByPlaceholder('Buscar por razão social ou CNPJ…').fill(a.name);
+  await p.getByPlaceholder('Buscar por razão social ou CNPJ…').fill(a.name).catch(()=>{throw error('portal_target');});
   const row=p.getByRole('row').filter({has:p.getByText(a.name,{exact:true})});
   // The UI must show the same unique synthetic customer as the attested API.
   await row.waitFor({state:'visible'}).catch(()=>{throw error('portal_target');});
