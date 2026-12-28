@@ -1,5 +1,5 @@
 import { randomUUID, createHash, randomBytes, createCipheriv, createDecipheriv } from 'crypto';
-import { PDFParse } from 'pdf-parse';
+import { pdfText } from './portfolioPdf';
 import { dbStore as db } from './dbStore';
 import { normalizeCnpj, isCnpjFormatValid, sameCnpj } from '../utils/cnpj';
 import { normalizeRamo } from '../utils/ramo';
@@ -124,9 +124,8 @@ export async function analyzeDraft(a:PortfolioActor,id:string,filename:string,bu
   if(!filename.toLowerCase().endsWith('.pdf')||!buffer.length||buffer.length>5*1024*1024||buffer.subarray(0,5).toString()!=='%PDF-')bad('Envie PDF de até 5 MiB.');
   const revision=d.updated;
   const sealed=seal(buffer);
-  const parser=new PDFParse({data:buffer});
   let text:string;
-  try{text=(await parser.getText()).text||''}finally{await parser.destroy()}
+  try{text=await pdfText(buffer)}catch{throw new PortfolioError(400,'Não foi possível ler este PDF. Preencha manualmente ou consulte o portal.')}
   if(!botEnabled(actorFor(a.user.id,a.tenant.id)))deny();
   d=editable(actorFor(a.user.id,a.tenant.id),id);
   if(d.updated!==revision)throw new PortfolioError(409,'Rascunho atualizado durante a leitura. Reenvie o documento.');
