@@ -91,7 +91,7 @@ function leaderScreen(a:PortfolioActor,s:Session,d:PortfolioDraft,query='',page=
   const list=all.filter(b=>!q||b.name.toLowerCase().includes(q)||(normalized.length>=3&&db.brokers.some(x=>x.id===b.id&&String(x.cnpj||'').replace(/[^a-z0-9]/gi,'').toLowerCase().includes(normalized))));
   const shown=list.slice(page*10,page*10+10);
   const rows:ActionRow[]=shown.map(b=>[[(b.id===d.leaderId?'✓ ':'')+b.name,'leader:'+b.id]]);
-  const pagination:ActionRow[number]=[];
+  const pagination:ActionRow=[];
   if(page>0)pagination.push(['‹ Anterior','leaderpage:'+(page-1)]);
   if((page+1)*10<list.length)pagination.push(['Próximas ›','leaderpage:'+(page+1)]);
   if(pagination.length)rows.push(pagination);
