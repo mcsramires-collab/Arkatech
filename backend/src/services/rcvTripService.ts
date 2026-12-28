@@ -1,5 +1,8 @@
 import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
+import { parseCanonicalBoarding } from './rcvMethodB';
+import { validRcvUf } from './rcvInputService';
+import { captureRcvPublications } from './rcvPublicationService';
 import { XMLParserService, ParsedDocumentData } from './xmlParser';
 import {
   Averbacao,
@@ -249,6 +252,7 @@ export class RCVTripService {
         rule: 'close_only_when_t_gt_due'
       }
     });
+    captureRcvPublications(dbStore, trip);
   }
 
   private static parseRawDocument(averbacao: Averbacao): ParsedDocumentData | undefined {
@@ -272,8 +276,8 @@ export class RCVTripService {
     const accepted = finiteDate(acceptedAt);
     if (!accepted) return { status: 'SKIPPED', reason: 'PRIMARY_TIME_MISSING' };
 
-    const emission = finiteDate(parsed.dataEmissao);
-    const authorization = finiteDate(parsed.dataAutorizacaoSefaz);
+    const emission = finiteDate(parsed.dataEmissao ? parseCanonicalBoarding(parsed.dataEmissao)?.instant_utc : undefined);
+    const authorization = finiteDate(parsed.dataAutorizacaoSefaz ? parseCanonicalBoarding(parsed.dataAutorizacaoSefaz)?.instant_utc : undefined);
     let principal: { iso: string; ms: number } | undefined;
     let referenceSource: RCVReferenceSource;
     let boardingTimestamp: string | undefined;
@@ -305,7 +309,7 @@ export class RCVTripService {
 
     const originUf = normalizeText(parsed.ufOrigem)?.toUpperCase();
     const destinationUf = normalizeText(parsed.ufDestino)?.toUpperCase();
-    if (!originUf || !destinationUf) {
+    if (!originUf || !destinationUf || !validRcvUf(originUf) || !validRcvUf(destinationUf)) {
       // RF-RCV-049: ausência de UF impede composição, mas não invalida a averbação individual.
       return { status: 'SKIPPED', reason: 'ROUTE_UF_MISSING' };
     }
@@ -585,7 +589,7 @@ export class RCVTripService {
 
     const originUf = normalizeText(parsed.ufOrigem)?.toUpperCase();
     const destinationUf = normalizeText(parsed.ufDestino)?.toUpperCase();
-    if (!originUf || !destinationUf) {
+    if (!originUf || !destinationUf || !validRcvUf(originUf) || !validRcvUf(destinationUf)) {
       return { status: 'SKIPPED', reason: 'ROUTE_UF_MISSING' };
     }
 
@@ -594,6 +598,8 @@ export class RCVTripService {
         ? new Date(accepted.ms + config.publicacao_segundos * 1000).toISOString()
         : undefined;
 
+    const mdfeBoarding = averbacao.rcv_context?.boarding?.instant_utc ??
+      (parsed.mdfeBoardingDatetime ? parseCanonicalBoarding(parsed.mdfeBoardingDatetime)?.instant_utc : undefined);
     const trip: RCVTrip = {
       id: uuidv4(),
       numero_viagem: tripNumber(),
@@ -604,11 +610,9 @@ export class RCVTripService {
       version: 1,
       origin_uf: originUf,
       destination_uf: destinationUf,
-      // RF-RCV-058 exige embarque nativo do MDF-e como referência. O layout técnico desse
-      // campo continua em C-30; portanto não usamos emissão/aceite como substituto.
-      reference_at: undefined,
-      billing_competence: undefined,
-      reference_source: undefined,
+      reference_at: mdfeBoarding,
+      billing_competence: billingCompetenceSaoPaulo(mdfeBoarding),
+      reference_source: mdfeBoarding ? 'MDFE_BOARDING' : undefined,
       manifest_averbacao_id: averbacao.id,
       manifest_document_key: averbacao.chave_documento,
       config_version_id: config.id,
@@ -633,7 +637,9 @@ export class RCVTripService {
         source: 'MDFE',
         manifest_document_key: averbacao.chave_documento,
         publication_due_at: publicationDue,
-        reference_at_pending: 'C30_MDFE_BOARDING_LAYOUT'
+        reference_at: mdfeBoarding,
+        reference_source: mdfeBoarding ? 'MDFE_BOARDING' : undefined,
+        billing_competence: trip.billing_competence
       }
     });
     return { trip, created: true };
@@ -1089,7 +1095,7 @@ export class RCVTripService {
       return { status: 'SKIPPED', reason: 'NOT_RCV_POLICY' };
     }
 
-    const config = this.currentConfig(policy.id);
+    const config = averbacao.rcv_config_version_id ? this.configById(averbacao.rcv_config_version_id) : this.currentConfig(policy.id);
     if (!config) return { status: 'SKIPPED', reason: 'CONFIG_MISSING' };
 
     const label = documentLabel(averbacao.tipo_documento);
@@ -1097,10 +1103,25 @@ export class RCVTripService {
     if (!config.documentos_aceitos.includes(label)) {
       return { status: 'SKIPPED', reason: 'DOCUMENT_NOT_CONFIGURED' };
     }
-    const acceptedAt = acceptedAtOverride ?? averbacao.timestamp ?? averbacao.created_at;
+    const acceptedAt = acceptedAtOverride ?? averbacao.rcv_accepted_at ?? averbacao.timestamp ?? averbacao.created_at;
 
     if (averbacao.tipo_documento === 'MDFE') {
-      return this.reconcileMdfe(averbacao, config, acceptedAt);
+      const result = this.reconcileMdfe(averbacao, config, acceptedAt);
+      for(const event of dbStore.fiscalEvents.filter(e=>e.tenant_id===averbacao.tenant_id && e.tipo_evento==='110112' &&
+        e.status==='IGNORADO' && e.chave_documento===averbacao.chave_documento)) {
+        const raw=dbStore.rawXmlStore.find(r=>r.id===event.raw_xml_id && r.tenant_id===averbacao.tenant_id);
+        if(!raw) continue;
+        try {
+          const parsed=XMLParserService.parseEventoCancelamento(raw.content_xml);
+          const at=parsed.eventRegistrationAt && parseCanonicalBoarding(parsed.eventRegistrationAt)?.instant_utc;
+          if(parsed.mdfeEvent && ['134','135'].includes(parsed.eventStatus??'') && parsed.eventRegistrationProtocol && at &&
+            parsed.eventReturnKey===averbacao.chave_documento && parsed.eventReturnType==='110112' && parsed.eventEnvironment===averbacao.tp_amb_sefaz) {
+            const ids=this.applyMdfeFiscalClosure(averbacao.tenant_id,averbacao.chave_documento,parsed.eventRegistrationProtocol,at,parsed.eventEnvironment);
+            if(ids.length) {event.averbacao_ids=ids;event.status='PROCESSADO';dbStore.persist();}
+          }
+        } catch { /* invalid event never changes fiscal state */ }
+      }
+      return result;
     }
     // RF-RCV-051: referências MDF-e persistem para sempre. Se o manifesto chegou antes,
     // o documento aceito entra diretamente em todas as viagens que o referenciam e não
@@ -1398,6 +1419,41 @@ export class RCVTripService {
     };
   }
 
+  static recoverAcceptedTrips(limit=20): number {
+    const pending=dbStore.averbacoes.filter(a=>a.status==='SUCESSO' && a.rcv_config_version_id &&
+      (a.ambiente!=='producao'||a.tp_amb_sefaz===2||Boolean(a.protocolo_seguradora&&a.rcv_accepted_at)) &&
+      !dbStore.rcvTripDocumentLinks.some(l=>l.averbacao_id===a.id) &&
+      !dbStore.rcvTrips.some(t=>t.manifest_averbacao_id===a.id)).slice(0,limit);
+    let recovered=0;
+    for(const a of pending) {
+      try {const result=this.confirmAcceptedAverbacao(a.id); if(result.status==='CREATED'||result.status==='LINKED') recovered++;}
+      catch { /* keep eligible for next worker cycle */ }
+    }
+    return recovered;
+  }
+
+  static applyMdfeFiscalClosure(tenantId: string, documentKey: string, protocol: string, registeredAt: string, tpAmb?: number): string[] {
+    const manifestIds = dbStore.averbacoes.filter(a => a.tenant_id === tenantId &&
+      a.tipo_documento === 'MDFE' && a.status === 'SUCESSO' &&
+      a.chave_documento.toUpperCase() === documentKey.toUpperCase() &&
+      (tpAmb === undefined || a.tp_amb_sefaz === tpAmb)).map(a=>a.id);
+    const targets = dbStore.rcvTrips.filter(t=>t.tenant_id === tenantId && t.source === 'MDFE' &&
+      manifestIds.includes(t.manifest_averbacao_id ?? '') && t.status !== 'CANCELADA');
+    for (const trip of targets) {
+      if (trip.manifest_fiscal_status === 'ENCERRADO') continue;
+      trip.manifest_fiscal_status = 'ENCERRADO';
+      trip.manifest_fiscal_closed_at = registeredAt;
+      trip.manifest_fiscal_closure_protocol = protocol;
+      trip.updated_at = new Date().toISOString();
+      this.appendEvent({ trip_id: trip.id, tenant_id: trip.tenant_id, policy_id: trip.policy_id,
+        event_type: 'MDFE_FISCALLY_CLOSED', trip_version: trip.version, occurred_at: registeredAt,
+        config_version_id: trip.config_version_id, averbacao_id: trip.manifest_averbacao_id,
+        details: { protocol, document_key: documentKey, operational_status_preserved: true } });
+    }
+    if (targets.length) dbStore.persist();
+    return targets.map(t=>t.manifest_averbacao_id!);
+  }
+
   static refreshPublicationForPolicy(policyId: string, at: string): RCVTrip[] {
     const trips = dbStore.rcvTrips.filter(
       (trip) => trip.policy_id === policyId && trip.status === 'ABERTA'
@@ -1430,3 +1486,4 @@ export class RCVTripService {
     return { checked: openTrips.length, closed };
   }
 }
+

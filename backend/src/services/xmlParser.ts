@@ -12,6 +12,10 @@ export interface ParsedDocumentData {
   dataEmissao?: string;
   /** Data/hora de autorização do protocolo SEFAZ (dhRecbto), quando disponível. */
   dataAutorizacaoSefaz?: string;
+  mdfeBoardingDatetime?: string;
+  mdfeTpEmit?: string;
+  mdfeTpTransp?: string;
+  rcvInput?: import('../types').RCVInputContextDTO;
   cnpjEmitente?: string;
   cnpjDestinatario?: string;
   cnpjRemetente?: string;
@@ -44,6 +48,13 @@ export interface ParsedCancelamentoData {
   protocoloEvento?: string;
   justificativa?: string;
   dataEvento?: string;
+  mdfeEvent?: boolean;
+  eventStatus?: string;
+  eventRegistrationAt?: string;
+  eventRegistrationProtocol?: string;
+  eventReturnKey?: string;
+  eventReturnType?: string;
+  eventEnvironment?: number;
 }
 
 export class XMLParserService {
@@ -142,6 +153,10 @@ export class XMLParserService {
             json.dataEmissao || json.data_emissao || json.dhEmi || json.dEmi || json.dataEmissaoDocumento,
           dataAutorizacaoSefaz:
             json.dataAutorizacaoSefaz || json.data_autorizacao_sefaz || json.dhRecbto || json.dhRecBto,
+          mdfeBoardingDatetime: json.mdfeBoardingDatetime,
+          mdfeTpEmit: json.mdfeTpEmit,
+          mdfeTpTransp: json.mdfeTpTransp,
+          rcvInput: json.rcv_context,
           cnpjEmitente: json.cnpjEmitente,
           cnpjDestinatario: json.cnpjDestinatario,
           cnpjRemetente: json.cnpjRemetente,
@@ -176,6 +191,9 @@ export class XMLParserService {
       let valorCarga = 0;
       let dataEmissao: string | undefined;
       let dataAutorizacaoSefaz: string | undefined;
+      let mdfeBoardingDatetime: string | undefined;
+      let mdfeTpEmit: string | undefined;
+      let mdfeTpTransp: string | undefined;
       let cnpjEmitente: string | undefined;
       let cnpjDestinatario: string | undefined;
       let cnpjRemetente: string | undefined;
@@ -300,6 +318,9 @@ export class XMLParserService {
         valorCarga = Number(mdfeNode.tot?.vCarga || 0);
         cnpjEmitente = mdfeNode.emit?.CNPJ;
         dataEmissao = mdfeNode.ide?.dhEmi;
+        mdfeBoardingDatetime = mdfeNode.ide?.dhIniViagem;
+        mdfeTpEmit = mdfeNode.ide?.tpEmit;
+        mdfeTpTransp = mdfeNode.ide?.tpTransp;
         dataAutorizacaoSefaz = protNode?.dhRecbto;
         serie = mdfeNode.ide?.serie !== undefined ? String(mdfeNode.ide.serie) : undefined;
         ufOrigem = mdfeNode.ide?.UFIni;
@@ -349,6 +370,7 @@ export class XMLParserService {
         rawXml: trimmed,
         dataEmissao,
         dataAutorizacaoSefaz,
+        mdfeBoardingDatetime, mdfeTpEmit, mdfeTpTransp,
         cnpjEmitente,
         cnpjDestinatario,
         cnpjRemetente,
@@ -404,9 +426,19 @@ export class XMLParserService {
         throw new Error('Evento de cancelamento sem a chave do documento cancelado (chCTe/chNFe/chMDFe).');
       }
 
-      return { chaveDocumentoCancelado, tipoEvento, protocoloEvento, justificativa, dataEvento };
+      const returned = retEventoNode?.infEvento;
+      return { chaveDocumentoCancelado, tipoEvento, protocoloEvento, justificativa, dataEvento,
+        mdfeEvent: Boolean(infEvento.chMDFe),
+        eventStatus: returned?.cStat !== undefined ? String(returned.cStat) : undefined,
+        eventRegistrationAt: returned?.dhRegEvento,
+        eventRegistrationProtocol: returned?.nProt,
+        eventReturnKey: returned?.chMDFe,
+        eventReturnType: returned?.tpEvento !== undefined ? String(returned.tpEvento) : undefined,
+        eventEnvironment: Number(returned?.tpAmb || infEvento.tpAmb) || undefined
+      };
     } catch (err: any) {
       throw new Error('Formato do evento de cancelamento inválido ou malformado: ' + err.message);
     }
   }
 }
+

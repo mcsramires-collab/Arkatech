@@ -21,8 +21,7 @@ import { validatePolicyDocumentDate } from './policyValidity';
 import { PolicyFinancialLimitsService } from './policyFinancialLimits';
 import { DocumentTitularityService } from './documentTitularity';
 import { RCVTripService } from './rcvTripService';
-import { RCVMethodBService } from './rcvMethodB';
-import { RCVTransportService } from './rcvTransportService';
+import { resolveRcvInput, validateRcvInput } from './rcvInputService';
 
 export interface AverbacaoRequestDTO {
   tenant_id: string;
@@ -358,12 +357,12 @@ export class AverbacaoService {
         const existingAccepted = dbStore.averbacoes.find(
           (averbacao) =>
             averbacao.policy_id === policy!.id &&
-            averbacao.status === 'SUCESSO' &&
+            ['SUCESSO', 'PENDENTE_ENVIO'].includes(averbacao.status) &&
             normalizeAlphanumeric(averbacao.chave_documento) === normalizedKey
         );
         if (existingAccepted) {
           return {
-            status: 'sucesso',
+            status: existingAccepted.status === 'SUCESSO' ? 'sucesso' : 'pendente',
             codigo: existingAccepted.codigo_resposta,
             mensagem: existingAccepted.mensagem_resposta,
             averbacao_id: existingAccepted.id,
@@ -385,19 +384,53 @@ export class AverbacaoService {
     const businessConfig = RuleEngineService.getBusinessConfig(policy);
     const filaGenericaHabilitada = businessConfig['regras:fila-aprovacao-recusas'] === true;
     const regrasAplicadas: string[] = [];
+    const rcvInput = resolveRcvInput(parsedDoc, dto.rcv_context ?? recoverySession?.rcv_context);
+    const rcvConfig = policy.ramo === 'RCV' ? dbStore.rcvPolicyConfigVersions
+      .filter(item => item.policy_id === policy!.id).sort((a,b) => b.version-a.version)[0] : undefined;
+    let normalizedRcvContext: RCVNormalizedInputContext | undefined;
+    if (policy.ramo==='RCV' && !rcvConfig && tenant.ambiente==='producao' && parsedDoc.tpAmbSefaz!==2) {
+      const fmt=ResponseEngine.formatResponse('ERR-RCV-CONFIG');
+      const record=this.persistErro(tenant,policy,parsedDoc,rawXmlRecord.id,fmt,regrasAplicadas);
+      return this.erro('ERR-RCV-CONFIG',{}, {averbacao_id:record.id,protocolo_interno_averbacao:record.protocolo_interno_averbacao});
+    }
+    if (rcvConfig) {
+      const validation = validateRcvInput(parsedDoc, rcvInput, rcvConfig, new Date(now()).toISOString());
+      normalizedRcvContext = Object.keys(validation.context).length ? validation.context : undefined;
+      if (!validation.ok) {
+        const replacements = validation.replacements ?? {};
+        const fmt = ResponseEngine.formatResponse(validation.code, replacements);
+        regrasAplicadas.push(`RC-V configuração ${rcvConfig.version}: ${validation.code}.`);
+        const registro = this.persistErro(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas, validation.context);
+        registro.rcv_input_context = rcvInput;
+        registro.rcv_config_version_id = rcvConfig.id;
+        dbStore.persist();
+        return this.erro(validation.code, replacements, { averbacao_id: registro.id, protocolo_interno_averbacao: registro.protocolo_interno_averbacao });
+      }
+      regrasAplicadas.push(`RC-V: contexto e elegibilidade validados na configuração ${rcvConfig.version}.`);
+      if (validation.context.plates_invalid?.length) regrasAplicadas.push(`RC-V Método B: placas inválidas ignoradas com auditoria: ${validation.context.plates_invalid.join(', ')}.`);
+      if (validation.context.drivers_invalid?.length) regrasAplicadas.push(`RC-V Método B: motoristas inválidos ignorados com auditoria: ${validation.context.drivers_invalid.join(', ')}.`);
+    }
+    const persistPending = (...args: Parameters<typeof AverbacaoService.persistPendente>) => {
+      const record = this.persistPendente(...args);
+      record.rcv_input_context = rcvInput;
+      record.rcv_context = normalizedRcvContext;
+      record.rcv_config_version_id = rcvConfig?.id;
+      dbStore.persist();
+      return record;
+    };
     const policyDateValidity = validatePolicyDocumentDate(policy, documentDate);
 
     if (policyDateValidity.reason === 'DOCUMENT_DATE_MISSING') {
       const fmt = ResponseEngine.formatResponse('ERR-4022');
       regrasAplicadas.push('Vigência documental não avaliada: data de emissão ausente ou inválida.');
-      const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
+      const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
       return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id, explicacao_nao_tecnica: fmt.explicacao_nao_tecnica, orientacao_correcao: fmt.orientacao_correcao };
     }
 
     if (policyDateValidity.reason === 'BEFORE_POLICY_START') {
       const fmt = ResponseEngine.formatResponse('ERR-4021', { DATA_DOCUMENTO: documentDate ?? '', VIGENCIA_INICIO: policy.vigencia_inicio });
       regrasAplicadas.push(`Vigência documental: emissão ${documentDate} anterior ao início da apólice ${policy.vigencia_inicio}; encaminhada para análise de exceção.`);
-      const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
+      const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
       return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id, explicacao_nao_tecnica: fmt.explicacao_nao_tecnica, orientacao_correcao: fmt.orientacao_correcao };
     }
 
@@ -407,7 +440,7 @@ export class AverbacaoService {
     if (!isEmitente && !matchedByFuncao && !matchedByBypass) {
       const fmt = ResponseEngine.formatResponse('ERR-4008');
       if (filaGenericaHabilitada) {
-        const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
+        const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
         return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id };
       }
       this.persistErro(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
@@ -455,7 +488,7 @@ export class AverbacaoService {
             ? ResponseEngine.formatResponse(errCode, { SUSPENSA_ATE: policy.suspensa_ate ?? 'prazo indeterminado' })
             : ResponseEngine.formatResponse(errCode);
         if (errCode === 'ERR-4011' || errCode === 'ERR-4017') {
-          const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
+          const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
           return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id };
         }
         this.persistErro(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
@@ -473,6 +506,7 @@ export class AverbacaoService {
         policy_id: policy.id,
         tipo_documento: parsedDoc.tipoDocumento,
         raw_xml_content: contentToParse,
+        rcv_context: rcvInput,
         variaveis_faltantes: ruleResult.missingVariables,
         expira_em: new Date(now() + 24 * 60 * 60 * 1000).toISOString(),
         utilizada: false,
@@ -516,7 +550,7 @@ export class AverbacaoService {
         else regrasAplicadas.push('Excedente do LMI disponível aceito sem trava, conforme estratégia configurada na apólice.');
       } else if (avaliacao.resultado === 'pendente') {
         const fmt = ResponseEngine.formatResponse('ERR-4010', replacements);
-        const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas, valorConsiderado, lmiSnapshot);
+        const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas, valorConsiderado, lmiSnapshot);
         return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id };
       } else {
         const fmt = ResponseEngine.formatResponse('ERR-4010', replacements);
@@ -559,7 +593,7 @@ export class AverbacaoService {
             : `Excedente do sublimite (${descricaoCondicao}) aceito sem trava, conforme estratégia configurada na apólice.`);
         } else if (avaliacao.resultado === 'pendente') {
           const fmt = ResponseEngine.formatResponse('ERR-4013', replacements);
-          const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas, valorConsiderado, lmiSnapshot, sublimiteSnapshot);
+          const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas, valorConsiderado, lmiSnapshot, sublimiteSnapshot);
           return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id };
         } else {
           const fmt = ResponseEngine.formatResponse('ERR-4013', replacements);
@@ -569,105 +603,11 @@ export class AverbacaoService {
       }
     }
 
-    let normalizedRcvContext: RCVNormalizedInputContext | undefined;
-    if (policy.ramo === 'RCV' && parsedDoc.tipoDocumento !== 'MDFE') {
-      const rcvConfig = dbStore.rcvPolicyConfigVersions
-        .filter((item) => item.policy_id === policy!.id)
-        .sort((a, b) => b.version - a.version)[0];
-
-      if (rcvConfig) {
-        const transport = RCVTransportService.validate(dto.rcv_context, rcvConfig);
-        normalizedRcvContext =
-          Object.keys(transport.context).length > 0 ? transport.context : undefined;
-        if (!transport.ok) {
-          const fmt = ResponseEngine.formatResponse(transport.code, {});
-          regrasAplicadas.push(
-            `RC-V transporte recusado: ${transport.context.transport_validation_error ?? 'INVALID'}.`
-          );
-          const registro = this.persistErro(
-            tenant,
-            policy,
-            parsedDoc,
-            rawXmlRecord.id,
-            fmt,
-            regrasAplicadas,
-            transport.context
-          );
-          return this.erro(transport.code, {}, {
-            averbacao_id: registro.id,
-            protocolo_interno_averbacao: registro.protocolo_interno_averbacao
-          });
-        }
-        if (transport.context.transport_type) {
-          regrasAplicadas.push(
-            rcvConfig.exigir_tag_transporte
-              ? `RC-V: tipo de transporte ${transport.context.transport_type} validado entre os tipos habilitados.`
-              : `RC-V: tipo de transporte ${transport.context.transport_type} registrado sem aplicar restrição por tipo.`
-          );
-        }
-
-        if (rcvConfig.modo === 'embarque') {
-          const attemptedAt = new Date(now()).toISOString();
-          const methodB = RCVMethodBService.validate(dto.rcv_context, rcvConfig, attemptedAt);
-          normalizedRcvContext = {
-            ...(normalizedRcvContext ?? {}),
-            ...methodB.context
-          };
-          if (!methodB.ok) {
-            const replacements = {
-              DATA_EMBARQUE: methodB.context.boarding_input_raw ?? 'não informada',
-              PRAZO_LIMITE: methodB.deadline_iso ?? 'não aplicável'
-            };
-            const fmt = ResponseEngine.formatResponse(methodB.code, replacements);
-            regrasAplicadas.push(
-              `RC-V Método B recusado: ${methodB.code}.`
-            );
-            if (methodB.context.plates_invalid?.length) {
-              regrasAplicadas.push(
-                `RC-V Método B: placas inválidas auditadas: ${methodB.context.plates_invalid.join(', ')}.`
-              );
-            }
-            if (methodB.context.drivers_invalid?.length) {
-              regrasAplicadas.push(
-                `RC-V Método B: motoristas inválidos auditados: ${methodB.context.drivers_invalid.join(', ')}.`
-              );
-            }
-            const registro = this.persistErro(
-              tenant,
-              policy,
-              parsedDoc,
-              rawXmlRecord.id,
-              fmt,
-              regrasAplicadas,
-              normalizedRcvContext
-            );
-            return this.erro(methodB.code, replacements, {
-              averbacao_id: registro.id,
-              protocolo_interno_averbacao: registro.protocolo_interno_averbacao
-            });
-          }
-          regrasAplicadas.push(
-            `RC-V Método B: embarque normalizado em ${methodB.context.boarding?.instant_utc} (${methodB.context.boarding?.interpretation}).`
-          );
-          if (methodB.context.plates_invalid?.length) {
-            regrasAplicadas.push(
-              `RC-V Método B: placas inválidas ignoradas com auditoria: ${methodB.context.plates_invalid.join(', ')}.`
-            );
-          }
-          if (methodB.context.drivers_invalid?.length) {
-            regrasAplicadas.push(
-              `RC-V Método B: motoristas inválidos ignorados com auditoria: ${methodB.context.drivers_invalid.join(', ')}.`
-            );
-          }
-        }
-      }
-    }
-
     const prazoErro = this.checkPrazos(businessConfig, parsedDoc.tagsMap);
     if (prazoErro) {
       const fmt = ResponseEngine.formatResponse(prazoErro.codigo, prazoErro.replacements);
       if (filaGenericaHabilitada) {
-        const registro = this.persistPendente(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
+        const registro = persistPending(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
         return { status: 'pendente', codigo: fmt.codigo, mensagem: fmt.mensagem, averbacao_id: registro.id };
       }
       this.persistErro(tenant, policy, parsedDoc, rawXmlRecord.id, fmt, regrasAplicadas);
@@ -683,15 +623,16 @@ export class AverbacaoService {
     const protocoloInterno = `PI-${uuidv4()}`;
     const codigoSucesso = hasWarningBypass ? 'SUC-2001' : 'SUC-2000';
     const resFormat = ResponseEngine.formatResponse(codigoSucesso, { NUMERO_AVERBACAO: numeroAverbacao, TIMESTAMP: timestampISO });
+    const aguardandoRcvAck = policy.ramo==='RCV' && tenant.ambiente==='producao' && parsedDoc.tpAmbSefaz!==2;
     const averbacaoRecord: Averbacao = {
       id: uuidv4(),
-      numero_averbacao: numeroAverbacao,
+      numero_averbacao: aguardandoRcvAck ? undefined : numeroAverbacao,
       protocolo_interno_averbacao: protocoloInterno,
       tenant_id: tenant.id,
       policy_id: policy.id,
-      status: 'SUCESSO',
-      codigo_resposta: resFormat.codigo,
-      mensagem_resposta: resFormat.mensagem,
+      status: aguardandoRcvAck ? 'PENDENTE_ENVIO' : 'SUCESSO',
+      codigo_resposta: aguardandoRcvAck ? 'PENDING_INSURER_DISPATCH' : resFormat.codigo,
+      mensagem_resposta: aguardandoRcvAck ? 'Validação interna RC-V concluída; aguardando confirmação da seguradora.' : resFormat.mensagem,
       valor_carga: parsedDoc.valorCarga,
       valor_considerado_averbacao: valorConsiderado,
       lmi_no_momento_envio: lmiSnapshot,
@@ -710,7 +651,9 @@ export class AverbacaoService {
       protocolo_aceitacao_sefaz: parsedDoc.protocoloAceitacaoSefaz,
       raw_xml_id: rawXmlRecord.id,
       recovery_token: dto.recovery_token,
-      ...(dto.rcv_context ? { rcv_input_context: dto.rcv_context } : {}),
+      ...((dto.rcv_context || Object.values(rcvInput).some(v => v !== undefined)) ? { rcv_input_context: rcvInput } : {}),
+      ...(rcvConfig ? { rcv_config_version_id: rcvConfig.id } : {}),
+      ...((tenant.ambiente!=='producao'||parsedDoc.tpAmbSefaz===2) && ['RCTRC','RCDC'].includes(policy.ramo) ? {rcv_replication_retry_at:timestampISO} : {}),
       ...(normalizedRcvContext ? { rcv_context: normalizedRcvContext } : {}),
       ambiente: tenant.ambiente,
       timestamp: timestampISO,
@@ -734,11 +677,11 @@ export class AverbacaoService {
     }
 
     return {
-      status: hasWarningBypass ? 'aviso' : 'sucesso',
-      codigo: resFormat.codigo,
-      mensagem: resFormat.mensagem,
+      status: aguardandoRcvAck ? 'pendente' : hasWarningBypass ? 'aviso' : 'sucesso',
+      codigo: averbacaoRecord.codigo_resposta,
+      mensagem: averbacaoRecord.mensagem_resposta,
       averbacao_id: averbacaoRecord.id,
-      numero_averbacao: numeroAverbacao,
+      numero_averbacao: averbacaoRecord.numero_averbacao,
       protocolo_interno_averbacao: protocoloInterno,
       valor_considerado_averbacao: valorConsiderado,
       regras_internas_aplicadas: regrasAplicadas,
@@ -764,8 +707,10 @@ export class AverbacaoService {
       ...(rematchearPorVigencia ? {} : { policy_id: averbacaoAnterior.policy_id }),
       xml_content: rawXml.content_xml,
       codigo_liberacao: codigoLiberacao,
-      supplemented_vars: supplementedVars
+      supplemented_vars: supplementedVars,
+      rcv_context: averbacaoAnterior.rcv_input_context
     }, appBaseUrl);
   }
 }
+
 

@@ -1,3 +1,4 @@
+import { resolveRcvInput } from './rcvInputService';
 import { randomUUID, randomBytes } from 'crypto';
 import { calendar, timeGrid, today, brDay, formatCnpj, monthLabel, type ActionRow } from './telegramPresentation';
 import { dbStore as db } from './dbStore';
@@ -49,7 +50,7 @@ function authorized(chat:number,phone:string){
 function destinations(tenants:Tenant[],xml:string){
   const doc=XMLParserService.parse(xml);
   return tenants.map(t=>{
-    const policies=ConnectorFiscalService.resolveAutomaticPolicies(t.id,doc.tipoDocumento,doc.dataEmissao).filter(p=>{
+    const policies=ConnectorFiscalService.resolveAutomaticPolicies(t.id,doc.tipoDocumento,doc.dataEmissao,resolveRcvInput(doc)).filter(p=>{
       const policy=db.policies.find(v=>v.id===p.id && v.tenant_id===t.id);
       if(!policy)return false;
       const m=AverbacaoService.matchOwner(t,policy,doc);
@@ -381,3 +382,4 @@ export function takeButton(chat:number,data:string){
   if(action&&action!=='noop')delete s.ui;
   return action;
 }
+

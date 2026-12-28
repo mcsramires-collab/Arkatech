@@ -29,7 +29,18 @@ const HEADER_ALIASES: Record<string, string[]> = {
   cnpjTransportador: ['cnpj_transportador', 'transportador'],
   protocoloAceitacaoSefaz: ['protocolo_aceitacao_sefaz', 'protocolo_sefaz', 'protocolo', 'nprot'],
   cStatAutorizacaoSefaz: ['cstat', 'cstat_autorizacao', 'status_sefaz'],
-  tpAmbSefaz: ['tpamb', 'tp_amb', 'ambiente_sefaz']
+  tpAmbSefaz: ['tpamb', 'tp_amb', 'ambiente_sefaz'],
+  dataEmissao: ['data_emissao','dhemi','dataemissao'],
+  dataAutorizacaoSefaz: ['data_autorizacao_sefaz','dhrecbto'],
+  ufOrigem: ['uf_origem','ufini','uforigem'],
+  ufDestino: ['uf_destino','uffim','ufdestino'],
+  municipioOrigem: ['municipio_origem','xmunini'],
+  municipioDestino: ['municipio_destino','xmunfim'],
+  boarding: ['boarding_datetime','arckatech_embarque'],
+  transport: ['transport_type','arckatech_transporte'],
+  plates: ['plates','arckatech_placas'],
+  drivers: ['drivers','arckatech_motoristas'],
+  tag: ['rcv_tag','arckatech_rcv']
 };
 
 function normalizeHeader(value: unknown): string {
@@ -132,7 +143,20 @@ function buildCanonicalContent(row: Row): { content?: string; warnings: string[]
       cnpjTransportador: cnpj('cnpjTransportador'),
       protocoloAceitacaoSefaz: protocolo,
       cStatAutorizacaoSefaz: cstat,
-      tpAmbSefaz
+      tpAmbSefaz,
+      dataEmissao: findValue(row,'dataEmissao'),
+      dataAutorizacaoSefaz: findValue(row,'dataAutorizacaoSefaz'),
+      ufOrigem: findValue(row,'ufOrigem'),
+      ufDestino: findValue(row,'ufDestino'),
+      municipioOrigem: findValue(row,'municipioOrigem'),
+      municipioDestino: findValue(row,'municipioDestino'),
+      rcv_context: {
+        boarding_datetime: findValue(row,'boarding'),
+        transport_type: findValue(row,'transport'),
+        plates: findValue(row,'plates'),
+        drivers: findValue(row,'drivers'),
+        rcv_tag: findValue(row,'tag') === true || String(findValue(row,'tag')) === '1'
+      }
     })
   };
 }
@@ -396,3 +420,4 @@ export const __testables = {
   keyValueRow,
   normalizeTipo
 };
+

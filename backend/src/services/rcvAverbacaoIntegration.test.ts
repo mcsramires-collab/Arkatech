@@ -129,7 +129,8 @@ describe('AverbacaoService -> RC-V trip hook', () => {
         xml_content: document(1)
       });
 
-      expect(result.status).toBe('sucesso');
+      expect(result.status).toBe('pendente');
+      expect(result.numero_averbacao).toBeUndefined();
       expect(dbStore.rcvTrips).toHaveLength(0);
       expect(dbStore.rcvTripDocumentLinks).toHaveLength(0);
     });
@@ -151,3 +152,4 @@ describe('AverbacaoService -> RC-V trip hook', () => {
     });
   });
 });
+

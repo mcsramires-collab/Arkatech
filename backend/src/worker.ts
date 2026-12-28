@@ -72,6 +72,12 @@ async function tick(): Promise<void> {
     } catch (error) {
       console.error('[worker] Falha ao atualizar publicação RC-V:', error);
     }
+    try {
+      const response = await fetch(`${API_BASE_URL}/internal/rcv-trips/process-deliveries`, {
+        method:'POST', headers, body:JSON.stringify({limit:BATCH_LIMIT})
+      });
+      if (!response.ok) console.error('[worker] rcv-deliveries HTTP '+response.status);
+    } catch (error) { console.error('[worker] Falha ao processar entregas RC-V:', error); }
   } catch (error) {
     console.error('[worker] Falha inesperada no ciclo do worker:', error);
   } finally {
@@ -92,3 +98,4 @@ process.on('SIGINT', () => {
   clearInterval(timer);
   process.exit(0);
 });
+

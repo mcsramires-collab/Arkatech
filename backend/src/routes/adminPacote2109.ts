@@ -1,3 +1,5 @@
+import { resolveRcvInput, validateRcvInput } from '../services/rcvInputService';
+import { XMLParserService } from '../services/xmlParser';
 import { normalizeCnpj } from '../utils/cnpj';
 import { Router, Response } from 'express';
 import crypto from 'crypto';
@@ -474,6 +476,23 @@ router.post('/averbacoes/:id/decidir', requirePermission('apolices', 'editar'), 
     return res.status(400).json({ status: 'erro', mensagem: "decisao deve ser 'APROVAR' ou 'RECUSAR'." });
   }
 
+  if (decisao === 'APROVAR') {
+    const p = dbStore.policies.find(p=>p.id===averbacao.policy_id);
+    if (p?.ramo === 'RCV') {
+      const config=dbStore.rcvPolicyConfigVersions.filter(c=>c.policy_id===p.id).sort((a,b)=>b.version-a.version)[0];
+      if (!config && averbacao.ambiente==='producao' && averbacao.tp_amb_sefaz!==2) return res.status(409).json({status:'erro',codigo:'ERR-RCV-CONFIG',mensagem:'Configure a apólice RC-V antes da aprovação.'});
+      if (config) {
+        const raw=dbStore.rawXmlStore.find(r=>r.id===averbacao.raw_xml_id && r.tenant_id===averbacao.tenant_id);
+        if(!raw) return res.status(409).json({status:'erro',mensagem:'Documento RC-V indisponível para validar a aprovação.'});
+        const parsed=XMLParserService.parse(raw.content_xml);
+        const context=resolveRcvInput(parsed,averbacao.rcv_input_context);
+        const validation=validateRcvInput(parsed,context,config,new Date().toISOString());
+        if(!validation.ok) return res.status(409).json({status:'erro',codigo:validation.code,mensagem:'A averbação não atende às regras obrigatórias RC-V.'});
+        averbacao.rcv_input_context=context; averbacao.rcv_context=validation.context; averbacao.rcv_config_version_id=config.id;
+      }
+    }
+  }
+
   const ator = req.backoffice;
   averbacao.decidido_por = ator?.user_id ?? ator?.actor_type;
   averbacao.decidido_em = new Date().toISOString();
@@ -519,7 +538,7 @@ router.post('/averbacoes/:id/decidir', requirePermission('apolices', 'editar'), 
     }
   } else if (policy.ramo === 'RCTRC' || policy.ramo === 'RCDC') {
     try {
-      RCVReplicationService.replicateFromAccepted(averbacao.id);
+      RCVReplicationService.replicateSafely(averbacao.id);
     } catch (error) {
       console.error('[rcv] Falha ao replicar 54/55 para 59 após aprovação manual.', error);
     }
@@ -575,3 +594,4 @@ router.post('/averbacoes/:id/cancelar-averbado', requirePermission('apolices', '
 });
 
 export default router;
+

@@ -50,7 +50,7 @@ function normalizePlateValues(values: string[] | undefined): NormalizedValues {
   const valid: string[] = [];
   const invalid: string[] = [];
 
-  for (const rawValue of values ?? []) {
+  for (const rawValue of Array.isArray(values) ? values : []) {
     const raw = String(rawValue ?? '').trim();
     if (!raw) continue;
     // RF-RCV-055: remove hífen/espaços e converte para maiúsculas.
@@ -88,7 +88,7 @@ function normalizeDriverValues(values: string[] | undefined): NormalizedValues {
   const valid: string[] = [];
   const invalid: string[] = [];
 
-  for (const rawValue of values ?? []) {
+  for (const rawValue of Array.isArray(values) ? values : []) {
     const raw = String(rawValue ?? '').trim();
     if (!raw) continue;
 
@@ -259,7 +259,7 @@ function localSaoPauloIso(epochMs: number): string {
   )}.${String(milliseconds).padStart(3, '0')}${formatOffset(offsetMinutes)}`;
 }
 
-function parseCanonicalBoarding(rawInput: string): RCVBoardingAudit | undefined {
+export function parseCanonicalBoarding(rawInput: string): RCVBoardingAudit | undefined {
   const raw = rawInput.trim();
   // Data sem hora é inválida por desenho (RF-RCV-046 / E-17).
   const match =
@@ -362,10 +362,11 @@ export class RCVMethodBService {
   static validate(
     input: RCVInputContextDTO | undefined,
     config: RCVPolicyConfigVersion,
-    acceptedAtIso: string
+    acceptedAtIso: string,
+    mdfe = false
   ): RCVMethodBValidation {
     const identities = identityContext(input);
-    const raw = input?.boarding_datetime?.trim();
+    const raw = typeof input?.boarding_datetime === 'string' ? input.boarding_datetime.trim() : undefined;
 
     // Ordem técnica determinística: embarque → placa → motorista → prazo.
     // Ela não estabelece prioridade securitária; apenas evita múltiplos retornos contraditórios.
@@ -403,7 +404,7 @@ export class RCVMethodBService {
       ...identities
     };
 
-    if (config.exigir_placa && !context.plates?.length) {
+    if (!mdfe && config.exigir_placa && !context.plates?.length) {
       return {
         ok: false,
         code: 'ERR-RCV-055-PLACA',
@@ -413,7 +414,7 @@ export class RCVMethodBService {
       };
     }
 
-    if (config.exigir_motorista && !context.drivers?.length) {
+    if (!mdfe && config.exigir_motorista && !context.drivers?.length) {
       return {
         ok: false,
         code: 'ERR-RCV-055-MOTORISTA',
@@ -434,7 +435,7 @@ export class RCVMethodBService {
     }
 
     const boardingMs = Date.parse(boarding.instant_utc);
-    const rule = config.prazo_outros;
+    const rule = mdfe ? config.prazo_mdfe : config.prazo_outros;
     let deadlineMs: number | undefined;
 
     if (rule.regra === 'antes') {
@@ -474,3 +475,4 @@ export class RCVMethodBService {
     return { ok: true, context, boarding_ms: boardingMs };
   }
 }
+
