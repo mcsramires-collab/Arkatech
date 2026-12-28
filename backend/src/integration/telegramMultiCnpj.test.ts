@@ -165,6 +165,7 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       downloadedXml=xml;
       expect(await say('Meus CNPJs')).toContain('INDISPONÍVEL / BLOQUEADO');
       expect(await say('/consultar')).not.toContain('Empresa B');
+      expect(await tap('Empresa A')).toContain('Como deseja consultar');
       expect(await tap('Nº documento')).toContain('número do documento fiscal');
       expect(await say(db.averbacoes[0].numero_documento!)).toContain('SUCESSO');
       expect(await tap('Outra consulta')).toContain('Como deseja consultar');

@@ -133,6 +133,7 @@ export function handle(input:BotInput):string{
   const ts=authorized(chat,phone);
   const name=(input.name||'Usuário Telegram').slice(0,80);
   if(text==='/cancelar'){s.step=undefined;return finish('Operação cancelada.')}
+  if(text==='/menu'&&step?.kind!=='choose'){s.step=undefined;return menu}
   if(input.phone || text==='/start'){
     s.step=undefined;
     if(!ts.length && !ownContacts(chat,phone).length && !ownAnalyses(chat,phone).length){
@@ -315,7 +316,7 @@ function choiceText(step:Extract<Step,{kind:'choose'}>,ts:Tenant[]){
 const mainRows:ActionRow[]=[[['📄 Enviar XML','/enviar'],['🔎 Consultar averbação','/consultar']],
   [['🏢 Meus CNPJs','/empresas'],['➕ Vincular outro CNPJ','/empresa']]];
 const cancelRows:ActionRow[]=[[['✖ Cancelar','/cancelar']]];
-const backRows:ActionRow[]=[[['↩ Outra consulta','ui:filters'],['🏠 Menu','/cancelar']]];
+const backRows:ActionRow[]=[[['↩ Outra consulta','ui:filters'],['🏠 Menu','/menu']]];
 function rowsFor(chat:number,s:Session):ActionRow[]{
   const step=s.step,ts=authorized(chat,s.phone);
   if(step?.kind==='confirm'||step?.kind==='analysis')return [[['✅ Sim, confirmar','Sim'],['Não, corrigir','Não']],...cancelRows];
