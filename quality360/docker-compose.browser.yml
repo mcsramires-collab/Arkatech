@@ -1,0 +1,21 @@
+services:
+  browser:
+    build:
+      context: .
+      dockerfile: Dockerfile.browser
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=512m
+    shm_size: 256mb
+    cap_drop:
+      - ALL
+    security_opt:
+      - seccomp=./browser-seccomp.json
+      - no-new-privileges:true
+    environment:
+      QUALITY_BROWSER_CONTROL_URL: ${QUALITY_BROWSER_CONTROL_URL:?configure a origem HTTPS do Quality 360}
+      QUALITY_BROWSER_WORKER_TOKEN: ${QUALITY_BROWSER_WORKER_TOKEN:?configure um token exclusivo}
+      QUALITY_API_URL: ${QUALITY_API_URL:?configure a origem HTTPS da API}
+      QUALITY_PORTAL_URL: ${QUALITY_PORTAL_URL:?configure a origem HTTPS do portal}

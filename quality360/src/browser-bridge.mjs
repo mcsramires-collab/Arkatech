@@ -1,0 +1,54 @@
+import {randomUUID} from 'node:crypto';
+import {Blocked,Failure} from './config.mjs';
+export const MAX_PNG=3*1024*1024;
+const signature=Buffer.from([137,80,78,71,13,10,26,10]);
+export const browserErrors={
+  sandbox: [Blocked,'Chromium indisponível no serviço de navegador; verifique sandbox e logs'],
+  config: [Blocked,'Configuração ou origem do navegador incompatível'],
+  navigation: [Failure,'Falha de navegação ou formulário no portal'],
+  login: [Failure,'Tela de login não respondeu HTTP 2xx'],
+  evidence: [Failure,'Captura de evidência inválida ou muito grande']
+};
+export class BrowserTaskError extends Error {
+  constructor(code){super(code);this.code=code;}
+}
+export function pngValid(bytes){return Buffer.isBuffer(bytes)&&bytes.length>signature.length&&bytes.length<=MAX_PNG&&bytes.subarray(0,8).equals(signature);}
+export function resultError(code){const [Type,message]=browserErrors[code]||browserErrors.navigation;return new Type(message);}
+export class BrowserBridge {
+  constructor(timeout=150000){this.timeout=timeout;this.current=null;}
+  submit(payload){
+    if(this.current)throw new Blocked('Navegador ocupado');
+    return new Promise((resolve,reject)=>{
+      const id=randomUUID(),deadline=Date.now()+this.timeout;
+      const task={...payload,id,deadline};
+      const timer=setTimeout(()=>{
+        const claimed=this.current?.claimed;
+        this.current=null;
+        reject(claimed?new Failure('Navegador não confirmou o resultado; confira o cadastro antes de repetir'):new Blocked('Serviço de navegador não recebeu a tarefa; verifique conexão e token'));
+      },this.timeout);
+      this.current={task,id,deadline,claimed:false,timer,resolve,reject};
+    });
+  }
+  claim(){
+    const current=this.current;
+    if(!current||current.claimed||current.task.deadline<=Date.now())return null;
+    current.claimed=true;
+    const task=current.task;current.task=null;
+    return task;
+  }
+  complete(b){
+    const current=this.current;
+    if(!current?.claimed||current.id!==b?.id||current.deadline<=Date.now())return false;
+    if(b.status!=='ok'&&!(b.status==='error'&&Object.hasOwn(browserErrors,b.code)))return false;
+    let bytes;
+    if(b.status==='ok'){
+      if(typeof b.png!=='string'||b.png.length>Math.ceil(MAX_PNG/3)*4)return false;
+      bytes=Buffer.from(b.png,'base64');
+      if(!pngValid(bytes))return false;
+    }
+    clearTimeout(current.timer);this.current=null;
+    if(b.status==='ok')current.resolve(bytes);else current.reject(resultError(b.code));
+    return true;
+  }
+}
+export const bridge=new BrowserBridge();
