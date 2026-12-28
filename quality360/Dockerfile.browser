@@ -2,7 +2,7 @@ FROM mcr.microsoft.com/playwright:v1.58.2-noble
 WORKDIR /app
 COPY package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund --fetch-retries=4
-COPY src/browser-agent.mjs src/browser-actions.mjs src/browser-bridge.mjs src/config.mjs ./src/
+COPY src/browser-agent.mjs src/insurer-browser.mjs src/browser-actions.mjs src/browser-bridge.mjs src/config.mjs ./src/
 USER pwuser
 ENV NODE_ENV=production HOME=/tmp
 CMD ["node","src/browser-agent.mjs"]

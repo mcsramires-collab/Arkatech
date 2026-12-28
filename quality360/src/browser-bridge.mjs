@@ -7,6 +7,14 @@ export const browserErrors={
   config: [Blocked,'Configuração ou origem do navegador incompatível'],
   navigation: [Failure,'Falha de navegação ou formulário no portal'],
   login: [Failure,'Tela de login não respondeu HTTP 2xx'],
+  insurer_identification: [Failure,'Wizard: identificação do segurado não concluída'],
+  insurer_company: [Failure,'Wizard: dados da empresa não concluídos'],
+  insurer_contact: [Failure,'Wizard: contato de treinamento não concluído'],
+  insurer_policy: [Failure,'Wizard: dados da apólice não concluídos'],
+  insurer_broker: [Failure,'Wizard: corretora líder não localizada ou não selecionada'],
+  insurer_confirm: [Failure,'Wizard: revisão e confirmação da ficha não concluídas'],
+  insurer_create_result: [Failure,'Wizard: resultado da criação não confirmado na interface; confira a API antes de repetir'],
+  portal_target: [Blocked,'Portal não confirmou o cadastro sintético da API atestada; nenhuma alteração visual autorizada'],
   evidence: [Failure,'Captura de evidência inválida ou muito grande']
 };
 export class BrowserTaskError extends Error {
@@ -19,13 +27,14 @@ export class BrowserBridge {
   submit(payload){
     if(this.current)throw new Blocked('Navegador ocupado');
     return new Promise((resolve,reject)=>{
-      const id=randomUUID(),deadline=Date.now()+this.timeout;
+      const timeout=payload.kind==='insurer-create'&&this.timeout===150000?240000:this.timeout;
+      const id=randomUUID(),deadline=Date.now()+timeout;
       const task={...payload,id,deadline};
       const timer=setTimeout(()=>{
         const claimed=this.current?.claimed;
         this.current=null;
         reject(claimed?new Failure('Navegador não confirmou o resultado; confira o cadastro antes de repetir'):new Blocked('Serviço de navegador não recebeu a tarefa; verifique conexão e token'));
-      },this.timeout);
+      },timeout);
       this.current={task,id,deadline,claimed:false,timer,resolve,reject};
     });
   }

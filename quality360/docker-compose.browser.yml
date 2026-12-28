@@ -19,3 +19,4 @@ services:
       QUALITY_BROWSER_WORKER_TOKEN: ${QUALITY_BROWSER_WORKER_TOKEN:?configure um token exclusivo}
       QUALITY_API_URL: ${QUALITY_API_URL:?configure a origem HTTPS da API}
       QUALITY_PORTAL_URL: ${QUALITY_PORTAL_URL:?configure a origem HTTPS do portal}
+      QUALITY_INSURER_PORTAL_URL: ${QUALITY_INSURER_PORTAL_URL:-}

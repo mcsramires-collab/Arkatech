@@ -25,9 +25,10 @@ export async function execute(c,store,run,{makeSuite=suite,attest=guard}={}) {
   store.finish(run.id,overall,results);
   return store.get(run.id);
 }
-export function scheduleSlot(now=new Date()){
+export function scheduleSlot(now=new Date(),includeUi=false){
   const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(now).map(p=>[p.type,p.value]));
   if(parts.hour!=='03')return null;
   const date=parts.year+'-'+parts.month+'-'+parts.day;
-  return {key:date,ids:parts.weekday==='Sun'?catalog.map(x=>x.id):catalog.filter(x=>x.priority==='P0'&&x.id!=='isolation'&&x.id!=='telegram').map(x=>x.id)};
+  const eligible=catalog.filter(x=>includeUi||! /^(insurer|cargo)-/.test(x.id));
+  return {key:date,ids:parts.weekday==='Sun'?eligible.map(x=>x.id):eligible.filter(x=>x.priority==='P0'&&x.id!=='isolation'&&x.id!=='telegram').map(x=>x.id)};
 }
