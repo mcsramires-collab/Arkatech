@@ -97,6 +97,9 @@ class DBStore {
   public botContacts: import('./channelAccess').Contact[] = [];
   public telegramCompanyRequests: import('./channelAccess').TelegramCompanyRequest[] = [];
   public channelBlocks: import('./channelAccess').ChannelBlock[] = [];
+  public portfolioLinks: import('./portfolioAccess').PortfolioLink[] = [];
+  public portfolioFavorites: import('./portfolioAccess').PortfolioFavorite[] = [];
+  public portfolioDrafts: import('./portfolioIntake').PortfolioDraft[] = [];
   public telegramOffset = 0;
   public whatsappMessages: WhatsappMessage[] = [];
   // Fase 5 (item 3) — Login real + RBAC: revogação de sessão antes do vencimento natural
@@ -187,6 +190,9 @@ class DBStore {
         this.botContacts = parsed.botContacts || [];
         this.telegramCompanyRequests = parsed.telegramCompanyRequests || [];
         this.channelBlocks = parsed.channelBlocks || [];
+        this.portfolioLinks = parsed.portfolioLinks || [];
+        this.portfolioFavorites = parsed.portfolioFavorites || [];
+        this.portfolioDrafts = parsed.portfolioDrafts || [];
         this.telegramOffset = parsed.telegramOffset || 0;
         this.whatsappMessages = parsed.whatsappMessages || [];
         this.revokedTokens = parsed.revokedTokens || [];
@@ -294,6 +300,9 @@ class DBStore {
             botContacts: this.botContacts,
             telegramCompanyRequests: this.telegramCompanyRequests,
             channelBlocks: this.channelBlocks,
+            portfolioLinks: this.portfolioLinks,
+            portfolioFavorites: this.portfolioFavorites,
+            portfolioDrafts: this.portfolioDrafts,
             telegramOffset: this.telegramOffset,
             whatsappMessages: this.whatsappMessages,
             revokedTokens: this.revokedTokens
