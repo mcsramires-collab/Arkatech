@@ -2,12 +2,12 @@ import { randomBytes } from 'crypto';
 import { dbStore as db } from './dbStore';
 import { sameCnpj } from '../utils/cnpj';
 import { normalizePhone } from './whatsappMessageService';
-import { formatCnpj, type ActionRow } from './telegramPresentation';
+import { formatCnpj, brDay, type ActionRow } from './telegramPresentation';
 import { actorForLink, linksForChat, consumeCode, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
-import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft } from './portfolioIntake';
+import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
 import type { Policy } from '../types';
 
-interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE'}
+interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE';leaderQuery?:string;leaderPage?:number;moneyValue?:string}
 const sessions=new Map<number,Session>();
 export interface PortfolioReply {text:string;rows?:ActionRow[];contact?:boolean;file?:{filename:string;csv:string}}
 const reply=(text:string,rows:ActionRow[]=[]):PortfolioReply=>({text,rows});
@@ -37,7 +37,7 @@ function menu(a:PortfolioActor,s:Session){
   const rows:ActionRow[]=[];
   if(has(a,'clientes')||has(a,'relatorios'))rows.push([['🏢 Consultar segurados','clients']]);
   if(has(a,'relatorios'))rows.push([['📊 Relatório CSV','report:all'],['🔎 Consultar averbação','query']],[['⭐ Monitoramento','favorites']]);
-  if(has(a,'clientes',true)&&has(a,'apolices',true))rows.push([['📄 Novo cadastro / PDF','new']]);
+  if(has(a,'clientes',true)&&has(a,'apolices',true))rows.push([['📄 Cadastrar segurado','new']]);
   if(has(a,'clientes')||has(a,'apolices')||has(a,'coberturas'))rows.push([['📬 Solicitações e rascunhos','requests']]);
   return reply('📋 Gestão • '+a.tenant.razao_social+'\nCNPJ: '+formatCnpj(a.tenant.cnpj)+'\nAmbiente: '+a.tenant.ambiente+'\nPerfil: '+a.profile.nome_perfil,[...rows,[['↔ Trocar empresa','home'],['🚚 Transportador','transport']]]);
 }
@@ -60,26 +60,142 @@ function policyScreen(a:PortfolioActor,s:Session,id:string){
   if(has(a,'coberturas',true))rows.push([['Coberturas','coverages']]);
   return reply('📋 Apólice\nRamo: '+p.ramo+'\nApólice: '+p.numero_apolice+'\nSituação: '+p.status+'\nVigência: '+p.vigencia_inicio.slice(0,10)+' a '+p.vigencia_fim.slice(0,10)+'\nLMI: '+cash(p.lmi),[...rows,[['↩ Segurado','client:'+p.tenant_id]],...back]);
 }
-function draftScreen(a:PortfolioActor,s:Session,d:PortfolioDraft){
-  s.draft=d.id;s.step='draft';const own=d.userId===a.user.id&&d.tenantId===a.tenant.id;
-  const editing=own&&d.status==='RASCUNHO'||a.role==='SEGURADORA'&&d.status==='PENDENTE'&&has(a,'delegacao_corretora',true);
-  const fields=editableFields(d);
-  const text=['📄 '+d.action.replaceAll('_',' ')+' • '+d.status,'Ambiente: '+d.env,
-    'Seguradora: '+(db.insurers.find(i=>i.id===d.insurerId)?.nome||'—'),
-    'Corretora líder: '+(db.brokers.find(b=>b.id===d.leaderId)?.nome||'A confirmar'),
-    ...fields.map(k=>(fieldLabels[k]||k)+': '+(d.fields[k]||'—')),
-    d.document?'Documento: '+d.document.filename:'',...(d.suggestions||[]).map(v=>'⚠️ '+v),
-    ...(d.status==='RASCUNHO'&&d.action==='CRIAR_CLIENTE'?['Anexe um PDF de até 5 MiB ou preencha os campos pelos botões.']:[]),
-    ...(missingFields(d).length&&editing?['Campos pendentes: '+missingFields(d).join(', ')]:[]),
-    d.result?.invite?'Convite: '+d.result.invite:''].filter(Boolean).join('\n');
+const sectionFields:Record<string,readonly string[]>={
+  insured:['cnpj','razao_social','contato_nome','contato_email','tipo_operacao'],
+  policy:['ramo','numero_apolice','vigencia_inicio','vigencia_fim','lmi']
+};
+const dateLabel=(v?:string)=>v&&/^\d{4}-\d{2}-\d{2}$/.test(v)?brDay(v):v||'—';
+const displayField=(key:string,v?:string)=>{
+  if(!v)return '—';
+  if(key==='cnpj')return formatCnpj(v);
+  if(key==='lmi'||key==='valor')return cash(Number(v));
+  if(key.startsWith('vigencia_'))return dateLabel(v);
+  if(key==='tipo_operacao')return operationChoices.find(([,code])=>code===v.toUpperCase())?.[0]||v;
+  if(key==='ramo')return ramoChoices.find(([,code])=>code===v)?.[0]||v;
+  return v;
+};
+const backDraft=(d:PortfolioDraft):ActionRow[]=>[[['↩ Voltar à ficha','draft:'+d.id]],...back];
+const ownDraft=(a:PortfolioActor,d:PortfolioDraft)=>d.userId===a.user.id&&d.tenantId===a.tenant.id;
+const editingDraft=(a:PortfolioActor,d:PortfolioDraft)=>ownDraft(a,d)&&d.status==='RASCUNHO'||a.role==='SEGURADORA'&&d.status==='PENDENTE'&&has(a,'delegacao_corretora',true);
+const pdfEditable=(a:PortfolioActor,d:PortfolioDraft)=>ownDraft(a,d)&&d.status==='RASCUNHO'&&d.action==='CRIAR_CLIENTE';
+const fieldButton=(d:PortfolioDraft,k:string):[string,string]=>[(d.fields[k]?.trim()?'✓ ':'• ')+(fieldLabels[k]||k),'field:'+k];
+function uploadScreen(s:Session,d:PortfolioDraft){
+  s.draft=d.id;s.step='upload';delete s.field;
+  return reply('📎 Envie a proposta ou apólice em PDF\n\nToque no clipe (📎) do Telegram, escolha Arquivo e envie o PDF nesta conversa.\nLimite: 5 MiB. O bot vai ler os dados e abrir uma ficha para conferência.\n\nSe não tiver o documento, pode preencher manualmente.',[[['📝 Preencher / ver ficha','draft:'+d.id]],[['Cancelar rascunho','cancel']],...back]);
+}
+function leaderScreen(a:PortfolioActor,s:Session,d:PortfolioDraft,query='',page=0){
+  if(a.role!=='SEGURADORA'||d.action!=='CRIAR_CLIENTE'||!editingDraft(a,d))throw new PortfolioError(403,'Seleção de corretora indisponível.');
+  s.step='leader';s.leaderQuery=query;s.leaderPage=page;
+  const q=query.trim().toLowerCase(),normalized=q.replace(/[^a-z0-9]/g,'');
+  const all=portfolioBrokers(a,d.insurerId).filter(b=>b.partner!=='ASSESSORIA');
+  const list=all.filter(b=>!q||b.name.toLowerCase().includes(q)||(normalized.length>=3&&db.brokers.some(x=>x.id===b.id&&String(x.cnpj||'').replace(/[^a-z0-9]/gi,'').toLowerCase().includes(normalized))));
+  const shown=list.slice(page*10,page*10+10);
+  const rows:ActionRow[]=shown.map(b=>[[(b.id===d.leaderId?'✓ ':'')+b.name,'leader:'+b.id]]);
+  const pagination:ActionRow=[];
+  if(page>0)pagination.push(['‹ Anterior','leaderpage:'+(page-1)]);
+  if((page+1)*10<list.length)pagination.push(['Próximas ›','leaderpage:'+(page+1)]);
+  if(pagination.length)rows.push(pagination);
+  return reply('🤝 Corretora líder (obrigatória)\nEscolha uma corretora autorizada para esta seguradora.\n'+(list.length?list.length+' encontradas. Digite nome ou CNPJ para buscar.':all.length?'Nenhum resultado. Digite outro nome ou CNPJ.':'Nenhuma corretora elegível. Revise os vínculos no portal.'),[...rows,...(query?[[['Limpar busca','leader']] as ActionRow]:[]),...backDraft(d)]);
+}
+function sectionScreen(a:PortfolioActor,s:Session,d:PortfolioDraft,group:string){
+  if(!editingDraft(a,d)||d.action!=='CRIAR_CLIENTE'||!sectionFields[group])throw new PortfolioError(403,'Seção indisponível.');
+  s.step='draft';delete s.field;delete s.moneyValue;
+  const fields=sectionFields[group],title=group==='insured'?'👤 Dados do segurado':'🛡️ Dados da apólice';
   const rows:ActionRow[]=[];
-  if(editing){
-    for(let i=0;i<fields.length;i+=2)rows.push(fields.slice(i,i+2).map(k=>[fieldLabels[k]||k,'field:'+k]));
-    if(a.role==='SEGURADORA'&&d.action==='CRIAR_CLIENTE')rows.push([['Selecionar corretora líder','leader']]);
-    if(d.status==='RASCUNHO')rows.push([['✅ Confirmar solicitação','submit'],['Cancelar rascunho','cancel']]);
-    else rows.push([['✅ Efetivar aprovação','approve'],['❌ Recusar','reject']]);
+  for(let i=0;i<fields.length;i+=2)rows.push(fields.slice(i,i+2).map(k=>fieldButton(d,k)));
+  return reply(title+'\n\n'+fields.map(k=>(fieldLabels[k]||k)+': '+displayField(k,d.fields[k])).join('\n')+'\n\nToque no campo que deseja revisar.',[...rows,...backDraft(d)]);
+}
+function draftScreen(a:PortfolioActor,s:Session,d:PortfolioDraft){
+  s.draft=d.id;s.step='draft';delete s.field;delete s.moneyValue;
+  const editing=editingDraft(a,d),fields=editableFields(d);
+  const rows:ActionRow[]=[];
+  let text:string;
+  if(d.action==='CRIAR_CLIENTE'){
+    const insurer=db.insurers.find(i=>i.id===d.insurerId);
+    const leader=db.brokers.find(b=>b.id===d.leaderId);
+    const leaderValid=!!leader&&(a.role!=='SEGURADORA'||portfolioBrokers(a,d.insurerId).some(b=>b.id===leader.id&&b.partner!=='ASSESSORIA'));
+    const missing=missingFields(d);
+    if(!leaderValid&&!missing.includes('leader'))missing.push('leader');
+    const labels:Record<string,string>={RASCUNHO:'Em preenchimento',PENDENTE:'Aguardando seguradora',APROVADO:'Cadastro efetivado',REJEITADO:'Recusado',CANCELADO:'Cancelado'};
+    const partialAllowed=ownDraft(a,d)&&a.role==='CORRETORA'&&d.status==='RASCUNHO';
+    text=['📋 Ficha de cadastro','Situação: '+(labels[d.status]||d.status),
+      d.document?'📎 PDF recebido • '+(d.documentType==='PROPOSTA'?'Proposta':d.documentType==='APOLICE'?'Apólice':'Documento'):'📎 Nenhum PDF anexado',
+      '', '🏢 1. Seguradora',insurer?.nome_fantasia||insurer?.razao_social||insurer?.nome||'—',
+      '', '🤝 2. Corretora líder',leaderValid?(leader?.nome_fantasia||leader?.razao_social||leader?.nome||'—'):'⚠️ Seleção obrigatória antes da efetivação',
+      '', '👤 3. Segurado',d.fields.razao_social||'Não preenchido','CNPJ: '+displayField('cnpj',d.fields.cnpj),
+      '', '🛡️ 4. Apólice',displayField('ramo',d.fields.ramo)+' • '+(d.fields.numero_apolice||'Número pendente'),
+      'Vigência: '+dateLabel(d.fields.vigencia_inicio)+' a '+dateLabel(d.fields.vigencia_fim),
+      'LMI: '+(d.fields.lmi?displayField('lmi',d.fields.lmi)+(d.limits?.lmi!==undefined&&Number(d.fields.lmi)!==d.limits.lmi?' ⚠️ diferente do PDF':''):d.limits?.lmi!==undefined?'⚠️ '+cash(d.limits.lmi)+' a confirmar':'Pendente'),
+      ...(editing?['',missing.length?'⚠️ '+missing.length+' campo(s) pendente(s). Abra as seções para revisar.':'✅ Dados preenchidos. Confira antes de confirmar.']:[]),
+      ...(d.result?.invite?['Convite: '+d.result.invite]:[])].join('\n');
+    if(editing){
+      if(pdfEditable(a,d))rows.push([[d.document?'📎 Substituir PDF':'📎 Enviar PDF','pdf:upload']]);
+      if(a.role==='SEGURADORA')rows.push([[(leaderValid?'✓ ':'⚠️ ')+'Selecionar corretora líder','leader']]);
+      rows.push([['👤 Dados do segurado','section:insured'],['🛡️ Dados da apólice','section:policy']]);
+      if(d.document)rows.push([['📄 Ver detalhes do PDF','pdf:details']]);
+      if(d.status==='RASCUNHO'){
+        if(partialAllowed)rows.push([['✅ Enviar para seguradora','submit']]);
+        else if(!missing.length)rows.push([['✅ Efetivar cadastro','submit']]);
+        else rows.push([['⚠️ Revisar pendências','pending']]);
+        rows.push([['Cancelar rascunho','cancel']]);
+      }else {
+        if(!missing.length)rows.push([['✅ Efetivar aprovação','approve']]);
+        else rows.push([['⚠️ Revisar pendências','pending']]);
+        rows.push([['❌ Recusar','reject']]);
+      }
+    }else if(d.document)rows.push([['📄 Ver detalhes do PDF','pdf:details']]);
+  }else{
+    text=['📄 '+d.action.replaceAll('_',' ')+' • '+d.status,
+      ...fields.map(k=>(fieldLabels[k]||k)+': '+displayField(k,d.fields[k]))].join('\n');
+    if(editing){
+      for(let i=0;i<fields.length;i+=2)rows.push(fields.slice(i,i+2).map(k=>fieldButton(d,k)));
+      if(d.status==='RASCUNHO')rows.push([['✅ Confirmar solicitação','submit'],['Cancelar rascunho','cancel']]);
+      else rows.push([['✅ Efetivar aprovação','approve'],['❌ Recusar','reject']]);
+    }
   }
   return reply(text,[...rows,...back]);
+}
+function fieldScreen(s:Session,d:PortfolioDraft,key:string){
+  if(!editableFields(d).includes(key))throw new PortfolioError(400,'Campo indisponível.');
+  s.field=key;delete s.moneyValue;
+  const choices=key==='tipo_operacao'?operationChoices:key==='ramo'?ramoChoices:key==='desconta_lmi'?[['Sim','sim'],['Não','não']] as const:undefined;
+  if(choices){
+    s.step='choice';
+    return reply('📋 '+fieldLabels[key]+'\nSelecione uma opção.',[...choices.map(([label,value])=>[[(d.fields[key]?.toUpperCase()===value.toUpperCase()?'✓ ':'')+label,'choice:'+value]] as ActionRow),...backDraft(d)]);
+  }
+  if(key==='lmi'||key==='valor'){
+    s.step='money';
+    const current=d.fields[key],suggested=key==='lmi'?d.limits?.lmi:undefined;
+    const rows:ActionRow[]=[];
+    const lines=['💰 '+fieldLabels[key],current?'Valor atual: '+displayField(key,current):'Nenhum valor confirmado.'];
+    if(current&&suggested!==undefined&&Number(current)!==suggested)lines.push('⚠️ O valor atual é diferente do identificado no PDF.');
+    if(suggested!==undefined&&suggested>0&&suggested<=1e12){
+      lines.push('LMI identificado no PDF: '+cash(suggested),'Confira se o valor está correto.');
+      rows.push([['✅ Usar '+cash(suggested),'money:use']]);
+    }else if(key==='lmi'&&(d.limits?.lmg!==undefined||d.limits?.ambiguous!==undefined)){
+      lines.push((d.limits.lmg!==undefined?'LMG identificado: ':'Limite sem tipo confirmado: ')+cash(d.limits.lmg??d.limits.ambiguous),'Esse valor não preenche automaticamente o LMI.');
+    }else if(key==='lmi'&&d.suggestions?.some(v=>v.includes('LMI/LMG')))lines.push('O PDF anterior tem um limite não classificado. Consulte os detalhes ou reenvie o documento.');
+    lines.push('Digite outro valor em reais (ex.: 1.500.000,00).');
+    rows.push([['✏️ Digitar outro valor','enter']]);if(current)rows.push([['Manter valor atual','draft:'+d.id]]);
+    return reply(lines.join('\n'),[...rows,...backDraft(d)]);
+  }
+  s.step='field';
+  const date=key==='vigencia_inicio'||key==='vigencia_fim';
+  return reply('📋 '+fieldLabels[key]+'\n'+(d.fields[key]?'Atual: '+displayField(key,d.fields[key])+'\n':'')+(date?'Informe uma data no formato DD/MM/AAAA ou selecione hoje.':'Digite o novo valor.'),[...(date?[[['Hoje','date:today']] as ActionRow]:[]),...(d.fields[key]?[[['Manter valor atual','draft:'+d.id]] as ActionRow]:[]),...backDraft(d)]);
+}
+function afterField(a:PortfolioActor,s:Session,d:PortfolioDraft,key:string){
+  if(d.action==='CRIAR_CLIENTE'){
+    const group=Object.keys(sectionFields).find(g=>sectionFields[g].includes(key));
+    if(group)return sectionScreen(a,s,d,group);
+  }
+  return draftScreen(a,s,d);
+}
+function moneyPreview(s:Session,d:PortfolioDraft,raw:string){
+  const key=s.field;
+  if(key!=='valor'&&key!=='lmi')throw new PortfolioError(400,'Campo indisponível.');
+  const amount=normalizeDraftValue(key,raw);if(!amount)throw new PortfolioError(400,'Informe um valor em reais.');
+  s.moneyValue=amount;s.step='moneyConfirm';
+  return reply('💰 Confirme o valor em reais\n'+cash(Number(amount))+'\nO valor será registrado com duas casas decimais.',[[['✅ Confirmar '+cash(Number(amount)),'money:confirm']],[['✏️ Corrigir valor','enter']],...backDraft(d)]);
 }
 function reportScreen(s:Session,client?:string){
   s.client=client;s.step='report';
@@ -155,7 +271,7 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
     if(action==='new'){
       requireAccess(a,'clientes',true);requireAccess(a,'apolices',true);delete s.editAction;
       const insurers=portfolioInsurers(a);
-      return reply('Escolha a seguradora responsável.',[...insurers.slice(0,20).map(i=>[[i.name,'insurer:'+i.id]] as ActionRow),...back]);
+      return reply('🏢 1. Seguradora responsável\nSelecione a seguradora para iniciar o cadastro.',[...insurers.slice(0,20).map(i=>[[i.name,'insurer:'+i.id]] as ActionRow),...back]);
     }
     if(action==='edit:client'){
       s.editAction='EDITAR_CLIENTE';const ids=new Set(policies(a).filter(p=>p.tenant_id===s!.client).map(p=>p.insurer_id));
@@ -163,7 +279,7 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
     }
     if(action?.startsWith('insurer:')){
       const d=beginDraft(a,action.slice(8),s.editAction||'CRIAR_CLIENTE',s.editAction?s.client:undefined);
-      delete s.editAction;return draftScreen(a,s,d);
+      delete s.editAction;return d.action==='CRIAR_CLIENTE'?uploadScreen(s,d):draftScreen(a,s,d);
     }
     if(action==='edit:policy'){
       const p=policies(a).find(p=>p.id===s!.policy);if(!p)throw new PortfolioError(403,'Apólice indisponível.');
@@ -186,12 +302,37 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
     if(!s.draft)return menu(a,s);
     const d=draftFor(a,s.draft);
     if(input.pdf)return draftScreen(a,s,await analyzeDraft(a,d.id,input.pdf.filename,input.pdf.buffer));
-    if(action==='leader'){
-      return reply('Escolha a corretora líder.',[...portfolioBrokers(a,d.insurerId).filter(b=>b.partner!=='ASSESSORIA').slice(0,20).map(b=>[[b.name,'leader:'+b.id]] as ActionRow),...back]);
+    if(action==='pdf:upload'&&pdfEditable(a,d))return uploadScreen(s,d);
+    if(action==='pdf:details'){
+      const lines=['📎 Documento de origem',d.document?.filename||'Nenhum documento anexado',
+        'Compare os dados da ficha com o PDF enviado. O arquivo original fica disponível no portal para usuários autorizados.',
+        ...(d.limits?.lmi!==undefined?['LMI: '+cash(d.limits.lmi)]:[]),...(d.limits?.lmg!==undefined?['LMG: '+cash(d.limits.lmg)]:[]),
+        ...(d.limits?.ambiguous!==undefined?['Limite não classificado: '+cash(d.limits.ambiguous)]:[]),...(d.suggestions||[]).filter(v=>!/^LMI identificado no PDF:|^LMG identificado no PDF:|^Limite detectado sem tipo confirmado:/.test(v)).map(v=>'• '+v)];
+      return reply(lines.join('\n'),backDraft(d));
     }
+    if(action==='pending'){
+      if(!d.leaderId&&a.role==='SEGURADORA')return leaderScreen(a,s,d);
+      const missing=missingFields(d);
+      if(a.role==='SEGURADORA'&&d.action==='CRIAR_CLIENTE'&&!portfolioBrokers(a,d.insurerId).some(b=>b.id===d.leaderId&&b.partner!=='ASSESSORIA'))return leaderScreen(a,s,d);
+      return reply('⚠️ Revise os campos pendentes:\n'+missing.map(k=>'• '+(k==='leader'?'Corretora líder':fieldLabels[k]||k)).join('\n'),[[['👤 Dados do segurado','section:insured'],['🛡️ Dados da apólice','section:policy']],...backDraft(d)]);
+    }
+    if(action?.startsWith('section:'))return sectionScreen(a,s,d,action.slice(8));
+    if(action==='leader')return leaderScreen(a,s,d);
+    if(action?.startsWith('leaderpage:')&&s.step==='leader')return leaderScreen(a,s,d,s.leaderQuery,Math.max(0,Number(action.slice(11))||0));
+    if(s.step==='leader'&&!action&&text)return leaderScreen(a,s,d,text);
     if(action?.startsWith('leader:'))return draftScreen(a,s,updateDraft(a,d.id,{},action.slice(7)));
-    if(action?.startsWith('field:')){s.field=action.slice(6);s.step='field';return reply('Informe '+(fieldLabels[s.field]||s.field)+'.',[ [['↩ Voltar à ficha','draft:'+d.id]],...back])}
-    if(s.step==='field'&&!action&&s.field){return draftScreen(a,s,updateDraft(a,d.id,{[s.field]:text}))}
+    if(action?.startsWith('field:')&&editingDraft(a,d))return fieldScreen(s,d,action.slice(6));
+    if(!editingDraft(a,d)&&['choice','field','money','moneyConfirm'].includes(s.step))throw new PortfolioError(403,'Ficha não está mais editável.');
+    if(action?.startsWith('choice:')&&s.step==='choice'&&s.field)return afterField(a,s,updateDraft(a,d.id,{[s.field]:action.slice(7)}),s.field);
+    if(s.step==='choice'&&!action&&s.field)return fieldScreen(s,d,s.field);
+    if(action==='date:today'&&s.step==='field'&&(s.field==='vigencia_inicio'||s.field==='vigencia_fim'))return afterField(a,s,updateDraft(a,d.id,{[s.field]:localDay(new Date())}),s.field);
+    if(action==='money:use'&&s.step==='money'&&s.field==='lmi'&&d.limits?.lmi!==undefined)return afterField(a,s,updateDraft(a,d.id,{lmi:String(d.limits.lmi)}),'lmi');
+    if(action==='enter'&&(s.step==='money'||s.step==='moneyConfirm')&&(s.field==='lmi'||s.field==='valor')){
+      s.step='money';delete s.moneyValue;return reply('💰 Digite o valor em reais. Exemplo: 1.500.000,00. Em seguida, confirme o valor exibido.',backDraft(d));
+    }
+    if(action==='money:confirm'&&s.step==='moneyConfirm'&&s.field&&s.moneyValue)return afterField(a,s,updateDraft(a,d.id,{[s.field]:s.moneyValue}),s.field);
+    if(!action&&(s.step==='money'||s.step==='moneyConfirm')&&text)return moneyPreview(s,d,text);
+    if(s.step==='field'&&!action&&s.field&&text)return afterField(a,s,updateDraft(a,d.id,{[s.field]:text}),s.field);
     if(action==='submit'){
       const result=await submitDraft(a,d.id);return draftScreen(a,s,result);
     }

@@ -76,8 +76,16 @@ type AplicarResultado =
   | { ok: true; [key: string]: any }
   | { ok: false; codigo: 'conflito' | 'nao_encontrado' | 'erro'; mensagem: string; [key: string]: any };
 
+export function validatePolicyParties(insurerId:unknown,brokerId:unknown):string|undefined {
+  if(typeof insurerId!=='string'||!dbStore.insurers.some(i=>i.id===insurerId))return 'Selecione uma seguradora válida.';
+  if(typeof brokerId!=='string'||!dbStore.brokers.some(b=>b.id===brokerId&&b.partner_type!=='ASSESSORIA'))return 'Selecione uma corretora líder válida. Assessoria não substitui a corretora.';
+  return undefined;
+}
+
 // --- CRIAR_CLIENTE (mesma lógica de POST /broker/clients, duplicada para o fluxo de aprovação) ---
 function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
+  const invalidParties=validatePolicyParties(insurerId,brokerId);
+  if(invalidParties)return {ok:false,codigo:'erro',mensagem:invalidParties};
   const {
     cnpj,
     razao_social,
@@ -246,6 +254,8 @@ function aplicarEditarCliente(payload: Record<string, any>, options:DelegatedApp
 // --- CRIAR_APOLICE — nova apólice para um segurado JÁ existente (tenant_id obrigatório;
 // diferente de CRIAR_CLIENTE, que também cria o tenant quando não existe) ---
 function aplicarCriarApolice(insurerId: string, brokerId: string, payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
+  const invalidParties=validatePolicyParties(insurerId,brokerId);
+  if(invalidParties)return {ok:false,codigo:'erro',mensagem:invalidParties};
   const {
     tenant_id,
     co_broker_id,

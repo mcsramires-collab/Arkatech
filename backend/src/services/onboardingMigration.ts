@@ -5,6 +5,7 @@ import { PDFParse } from 'pdf-parse';
 import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
 import { normalizeCnpj } from '../utils/cnpj';
+import { insuranceAmount } from '../utils/insuranceAmount';
 import type { Policy, PolicyPartnerHistory, RamoApolice, Tenant } from '../types';
 
 export type OnboardingDocumentType = 'APOLICE' | 'PROPOSTA' | 'DESCONHECIDO';
@@ -30,6 +31,8 @@ export interface OnboardingExtractedFields {
   cnpjs_adicionais?: ExtractedValue<string[]>;
   numero_apolice?: ExtractedValue<string>;
   lmi_lmg?: ExtractedValue<number>;
+  lmi?: ExtractedValue<number>;
+  lmg?: ExtractedValue<number>;
   vigencia_inicio?: ExtractedValue<string>;
   vigencia_fim?: ExtractedValue<string>;
   codigo_interno?: ExtractedValue<string>;
@@ -182,7 +185,7 @@ function extractRamos(text: string): MigrationRamoCode[] {
   const normalized = text.toUpperCase().replace(/\s+/g, ' ');
   const result: MigrationRamoCode[] = [];
   if (/\b(?:54|RCTR[ -]?C|RCTRC)\b/.test(normalized)) result.push('54');
-  if (/\b(?:55|RCF[ -]?DC|RCDC)\b/.test(normalized)) result.push('55');
+  if (/\b(?:55|RCF[ -]?DC|RC[ -]?DC|RCDC)\b/.test(normalized)) result.push('55');
   if (/\b(?:59|RC[ -]?V|RCV)\b/.test(normalized)) result.push('59');
   return result;
 }
@@ -240,6 +243,19 @@ export function extractFields(textInput: string): {
   const lmi = lmiMatch?.[1] ? parseMoney(lmiMatch[1]) : undefined;
   if (lmi !== undefined) {
     fields.lmi_lmg = { value: lmi, confidence: 'HIGH', source: 'rótulo LMI/LMG' };
+  }
+
+  // Explicit labels only. Combined/ambiguous headings (LMI/LMG) remain suggestions,
+  // never an automatically confirmed insured limit.
+  const specificLimits = [
+    ['lmi', /\b(?:LMI|LIMITE\s+M[ÁA]XIMO\s+DE\s+INDENIZA[CÇ][AÃ]O)\s*[:=-]?\s*(?:R\$\s*)?([0-9][0-9.,]*)/i],
+    ['lmg', /\b(?:LMG|LIMITE\s+M[ÁA]XIMO\s+DE\s+GARANTIA)\s*[:=-]?\s*(?:R\$\s*)?([0-9][0-9.,]*)/i]
+  ] as const;
+  const explicitText=text.replace(/\b(?:LMI\s*\/\s*LMG|LMG\s*\/\s*LMI)\b/gi,'limite combinado');
+  for (const [label, pattern] of specificLimits) {
+    const raw=explicitText.match(pattern)?.[1];
+    const amount=raw&&insuranceAmount(raw);
+    if (amount!==undefined&&amount!=='') fields[label]={value:Number(amount),confidence:'HIGH',source:'rótulo '+label.toUpperCase()};
   }
 
   const vigenciaBlock = text.match(/VIG[ÊE]NCIA[\s\S]{0,180}/i)?.[0] ?? '';

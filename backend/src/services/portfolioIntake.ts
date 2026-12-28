@@ -3,6 +3,7 @@ import { pdfText } from './portfolioPdf';
 import { dbStore as db } from './dbStore';
 import { normalizeCnpj, isCnpjFormatValid, sameCnpj } from '../utils/cnpj';
 import { normalizeRamo } from '../utils/ramo';
+import { insuranceAmount } from '../utils/insuranceAmount';
 import { extractFields } from './onboardingMigration';
 import { aplicarAcaoDelegada, resolveRequiresApproval } from './delegatedActions';
 import { createAndSendInsuredInvitation } from './insuredInvitationService';
@@ -14,10 +15,11 @@ type Fields=Record<string,string>;
 export interface PortfolioDraft {
   id:string;userId:string;tenantId:string;env:Tenant['ambiente'];insurerId:string;requesterBrokerId?:string;leaderId?:string;action:DelegationAction;
   targetId?:string;coverageId?:string;baseline?:string;fields:Fields;suggestions?:string[];document?:{filename:string;sha256:string;sealed:string};
+  limits?:{lmi?:number;lmg?:number;ambiguous?:number};documentType?:'APOLICE'|'PROPOSTA'|'DESCONHECIDO';
   status:DraftStatus;created:string;updated:string;approvalId?:string;resolvedBy?:string;notify?:boolean;result?:{tenantId?:string;policyId?:string;invite?:string};history:{by:string;at:string;action:string}[];
 }
 export const newFields=['cnpj','razao_social','contato_nome','contato_email','tipo_operacao','ramo','numero_apolice','vigencia_inicio','vigencia_fim','lmi'] as const;
-export const fieldLabels:Record<string,string>={cnpj:'CNPJ do segurado',razao_social:'Razão social',contato_nome:'Nome do contato',contato_email:'E-mail de ativação',tipo_operacao:'Tipo de operação',ramo:'Ramo',numero_apolice:'Número da apólice',vigencia_inicio:'Início de vigência (AAAA-MM-DD)',vigencia_fim:'Fim de vigência (AAAA-MM-DD)',lmi:'LMI (R$; use ponto decimal)',nome_fantasia:'Nome fantasia',contato_telefone_fixo:'Telefone',contato_celular:'Celular',valor:'Valor da cobertura',desconta_lmi:'Desconta LMI (sim/não)'};
+export const fieldLabels:Record<string,string>={cnpj:'CNPJ do segurado',razao_social:'Razão social',contato_nome:'Nome do contato',contato_email:'E-mail de ativação',tipo_operacao:'Tipo de operação',ramo:'Ramo',numero_apolice:'Número da apólice',vigencia_inicio:'Início da vigência',vigencia_fim:'Fim da vigência',lmi:'LMI (R$)',nome_fantasia:'Nome fantasia',contato_telefone_fixo:'Telefone',contato_celular:'Celular',valor:'Valor da cobertura',desconta_lmi:'Desconta do LMI?'};
 const fieldsFor=(action:DelegationAction):readonly string[]=>action==='CRIAR_CLIENTE'||action==='CRIAR_APOLICE'?newFields:
   action==='EDITAR_CLIENTE'?['razao_social','nome_fantasia','contato_nome','contato_telefone_fixo','contato_celular']:
   action==='EDITAR_APOLICE'?['numero_apolice','vigencia_inicio','vigencia_fim','lmi']:['valor','desconta_lmi'];
@@ -93,17 +95,52 @@ function editable(a:PortfolioActor,id:string){
   const d=draftFor(a,id);checkAction(a,d.action);
   if(!(owns(a,d)&&d.status==='RASCUNHO'||canReview(a,d)&&d.status==='PENDENTE'&&has(a,'delegacao_corretora',true)))deny();return d;
 }
+export const operationChoices=[['Transportador','TRANSPORTADOR'],['Embarcador','EMBARCADOR'],['Transportador e embarcador','AMBOS']] as const;
+export const ramoChoices=[['RCTR-C','RCTRC'],['RC-DC','RCDC'],['RC-V','RCV']] as const;
+export function normalizeDraftValue(key:string,value:string):string {
+  const v=value.trim();
+  if(!v)return '';
+  if(key==='tipo_operacao'){
+    const normalized=v.toUpperCase();
+    if(!operationChoices.some(([,code])=>code===normalized))bad('Selecione o tipo de operação.');
+    return normalized;
+  }
+  if(key==='ramo'){
+    const normalized=normalizeRamo(v);
+    if(!normalized)bad('Selecione o ramo da apólice.');
+    return normalized!;
+  }
+  if(key==='desconta_lmi'){
+    const normalized=v.toLowerCase();
+    if(!['sim','não','nao'].includes(normalized))bad('Selecione Sim ou Não.');
+    return normalized==='sim'?'sim':'não';
+  }
+  if(key==='lmi'||key==='valor'){
+    const normalized=insuranceAmount(v);
+    if(normalized===undefined||(key==='lmi'&&Number(normalized)<=0))bad('Valor inválido. Exemplo: 1.500.000,00 (em reais).');
+    return normalized!;
+  }
+  if(key==='vigencia_inicio'||key==='vigencia_fim'){
+    const match=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
+    const date=match?match[3]+'-'+match[2]+'-'+match[1]:v;
+    if(!validDay(date))bad('Data inválida. Use DD/MM/AAAA.');
+    return date;
+  }
+  return v;
+}
 export function updateDraft(a:PortfolioActor,id:string,values:Fields,leaderId?:string){
   const d=editable(a,id);
   if(!values||typeof values!=='object'||Array.isArray(values))bad('Campos inválidos.');
+  const normalizedValues:Fields={};
   for(const [key,value] of Object.entries(values)){
     if(!fieldsFor(d.action).includes(key)||typeof value!=='string'||value.length>180||/[\x00-\x1f]/.test(value))bad('Campo não permitido.');
+    normalizedValues[key]=normalizeDraftValue(key,value);
   }
   if(leaderId!==undefined){
     if(a.role!=='SEGURADORA'||!portfolioBrokers(a,d.insurerId).some(b=>b.id===leaderId&&b.partner!=='ASSESSORIA'))deny();
     d.leaderId=leaderId;
   }
-  Object.assign(d.fields,values);history(d,a,'CAMPOS_REVISADOS');
+  Object.assign(d.fields,normalizedValues);history(d,a,'CAMPOS_REVISADOS');
   const request=db.approvalRequests.find(r=>r.id===d.approvalId);
   if(request&&request.status==='PENDENTE')request.payload={...d.fields,portfolio_draft_id:d.id,leader_id:d.leaderId};
   db.persist();return d;
@@ -135,10 +172,21 @@ export async function analyzeDraft(a:PortfolioActor,id:string,filename:string,bu
     const v=extracted.fields[k]?.value;if(v)fields[k]=v.slice(0,180);
   }
   if(extracted.ramos.length===1)fields.ramo=({'54':'RCTRC','55':'RCDC','59':'RCV'} as Record<string,string>)[extracted.ramos[0]];
-  // LMI e LMG não são equivalentes: sugerir para conferência, não aplicar.
-  d.suggestions=[...extracted.warnings,extracted.type==='PROPOSTA'?'Proposta não equivale à apólice definitiva.':'Confirme o documento original.',
-    ...(extracted.fields.lmi_lmg?['Limite identificado (LMI/LMG): R$ '+extracted.fields.lmi_lmg.value+'. Informe o LMI correto.']:[]),
-    ...(extracted.fields.cnpjs_adicionais?['Outros CNPJs encontrados; verificar manualmente as filiais no portal.']:[]),
+  // Sugestão numérica separada por tipo; somente ação explícita do usuário
+  // preenche o LMI. Se o PDF for substituído, o LMI anterior precisa ser revisto.
+  d.documentType=extracted.type;
+  d.limits={lmi:extracted.fields.lmi?.value,lmg:extracted.fields.lmg?.value,
+    ambiguous:!extracted.fields.lmi&&!extracted.fields.lmg?extracted.fields.lmi_lmg?.value:undefined};
+  delete d.fields.lmi;
+  if(extracted.type==='PROPOSTA'&&!fields.numero_apolice)delete d.fields.numero_apolice;
+  const formatted=(n:number)=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+  d.suggestions=[...extracted.warnings,
+    ...(d.limits.lmi!==undefined?['LMI identificado no PDF: '+formatted(d.limits.lmi)+'. Confira e confirme o campo LMI.']:[]),
+    ...(d.limits.lmg!==undefined?['LMG identificado no PDF: '+formatted(d.limits.lmg)+'. Não equivale ao LMI.']:[]),
+    ...(d.limits.ambiguous!==undefined?['Limite detectado sem tipo confirmado: '+formatted(d.limits.ambiguous)+'. Revise o documento.']:[]),
+    ...(extracted.type==='PROPOSTA'?['Proposta não é uma apólice emitida; confira o número definitivo.']:[]),
+    ...(d.limits.lmg!==undefined&&d.limits.lmi===undefined?['Foi identificado LMG, não LMI. Confirme o limite de indenização separadamente.']:[]),
+    ...(extracted.fields.cnpjs_adicionais?['Há outros CNPJs no documento (por exemplo, corretora e seguradora). Nenhum foi vinculado automaticamente.']:[]),
     ...(extracted.ramos.length>1?['Mais de um ramo identificado. Selecione um ramo por solicitação.']:[]),
     ...(!text.trim()?['PDF sem texto extraível; OCR não habilitado. Preencha manualmente.']:[])];
   d.fields={...d.fields,...fields};d.document={filename:filename.replace(/[^\w.-]/g,'_').slice(0,100),sha256:createHash('sha256').update(buffer).digest('hex'),sealed};history(d,a,'PDF_ANALISADO');db.persist();return d;
@@ -154,14 +202,15 @@ export function listDrafts(a:PortfolioActor){return db.portfolioDrafts.filter(d=
 export function cancelDraft(a:PortfolioActor,id:string){
   const d=editable(a,id);if(!owns(a,d)||d.status!=='RASCUNHO')deny();d.status='CANCELADO';delete d.document;history(d,a,'CANCELADO');db.persist();
 }
-export function missingFields(d:PortfolioDraft){
-  if(d.action==='CRIAR_CLIENTE')return newFields.filter(k=>!d.fields[k]?.trim());
+export function missingFields(d:PortfolioDraft):string[]{
+  if(d.action==='CRIAR_CLIENTE')return [...newFields.filter(k=>!d.fields[k]?.trim()),...(!d.leaderId?['leader']:[])];
   if(d.action==='CRIAR_COBERTURA_ADICIONAL'||d.action==='EDITAR_COBERTURA_ADICIONAL')return ['valor','desconta_lmi'].filter(k=>!d.fields[k]?.trim());
   return Object.values(d.fields).some(v=>v.trim())?[]:['ao menos um campo'];
 }
 function payloadFor(d:PortfolioDraft,a:PortfolioActor,requireComplete:boolean){
   const tenantId=targetTenant(a,d);
-  const values=d.fields;
+  const values={...d.fields};
+  for(const k of ['tipo_operacao','ramo','desconta_lmi'] as const)if(values[k])values[k]=normalizeDraftValue(k,values[k]);
   if(d.action==='CRIAR_CLIENTE'){
     if(!isCnpjFormatValid(values.cnpj||'')||!values.razao_social?.trim())bad('Informe CNPJ e razão social válidos.');
     if(requireComplete&&missingFields(d).length)bad('Complete todos os campos obrigatórios antes de efetivar.');
@@ -198,12 +247,13 @@ function policyOutcome(d:PortfolioDraft,actor:PortfolioActor,request?:ApprovalRe
     if(permissions.blocked)deny();
   }
   if(d.baseline!==undefined&&fingerprint(d)!==d.baseline)throw new PortfolioError(409,'Cadastro alterado desde a solicitação. Revise e envie novamente.');
-  const payload=payloadFor(d,origin,true);
   let brokerId=d.leaderId||d.requesterBrokerId||'';
   if(d.action==='CRIAR_CLIENTE'){
-    if(!d.leaderId||!db.brokers.some(b=>b.id===d.leaderId&&b.partner_type!=='ASSESSORIA'&&db.tenants.some(t=>t.id===b.tenant_id&&t.status==='ATIVO'&&t.ambiente===d.env)))bad('Selecione uma corretora líder válida.');
-    if(actor.role==='SEGURADORA'&&!portfolioBrokers(actor,d.insurerId).some(b=>b.id===d.leaderId&&b.partner!=='ASSESSORIA'))deny();
+    validateLeader(actor,d);
     brokerId=d.leaderId!;
+  }
+  const payload=payloadFor(d,origin,true);
+  if(d.action==='CRIAR_CLIENTE'){
     if(d.requesterBrokerId&&d.requesterBrokerId!==brokerId){
       const partner=db.brokers.find(b=>b.id===d.requesterBrokerId);
       Object.assign(payload,partner?.partner_type==='ASSESSORIA'?{assessoria_id:partner.id}:{co_broker_id:partner?.id});
@@ -222,10 +272,15 @@ async function inviteIfNeeded(d:PortfolioDraft,tenant?:Tenant){
   try{const r=await createAndSendInsuredInvitation(tenant,d.fields.contato_nome,d.fields.contato_email);d.result!.invite=r.enviado?'ENVIADO':'FALHOU';}
   catch{d.result!.invite='FALHOU'}db.persist();
 }
+function validateLeader(a:PortfolioActor,d:PortfolioDraft) {
+  if(!d.leaderId||!portfolioBrokers(a,d.insurerId).some(b=>b.id===d.leaderId&&b.partner!=='ASSESSORIA'))
+    bad('Selecione uma corretora líder válida e vinculada à seguradora.');
+}
 export async function submitDraft(a:PortfolioActor,id:string){
   const d=editable(a,id);if(!owns(a,d)||d.status!=='RASCUNHO'||!botEnabled(a))deny();
   const tenantId=targetTenant(a,d);if(a.role==='CORRETORA'){
     const r=resolveRequiresApproval(d.insurerId,a.owner,tenantId,d.action);if(r.blocked)deny();
+    if(d.action==='CRIAR_CLIENTE'&&db.brokers.find(b=>b.id===a.owner)?.partner_type!=='ASSESSORIA')validateLeader(a,d);
     payloadFor(d,a,false);
     const needs=r.requiresApproval||d.action==='CRIAR_CLIENTE'||d.action==='EDITAR_APOLICE';
     if(needs){
