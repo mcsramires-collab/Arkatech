@@ -697,12 +697,8 @@
 			],
 			"action": "SCMP_ACT_ALLOW",
 			"args": [],
-			"comment": "",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			},
+			"comment": "Allow Chromium namespace sandbox to chroot; kernel still enforces namespace CAP_SYS_CHROOT, outer container drops ALL capabilities.",
+			"includes": {},
 			"excludes": {}
 		},
 		{
@@ -829,4 +825,3 @@
 		}
 	]
 }
-
