@@ -3,8 +3,19 @@ FROM node:22-alpine AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 # O runtime também precisa das ferramentas de migração e validação (devDependencies).
-RUN npm ci --include=dev --no-audit --no-fund --fetch-retries=3 \
-    && npm cache clean --force
+# Reduz conexões simultâneas e reaproveita os pacotes baixados entre tentativas.
+# ECONNRESET durante a transferência pode exigir repetir o ci inteiro.
+RUN set -eu; \
+    for attempt in 1 2 3; do \
+      if npm ci --include=dev --no-audit --no-fund --prefer-offline \
+          --maxsockets=5 --fetch-retries=3 --fetch-retry-mintimeout=10000 --fetch-retry-maxtimeout=30000; then \
+        npm cache clean --force; \
+        exit 0; \
+      fi; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+      echo "[npm] Instalação falhou; nova tentativa em $((attempt * 10))s (tentativa $((attempt + 1))/3)."; \
+      sleep "$((attempt * 10))"; \
+    done
 
 FROM dependencies AS builder
 COPY . .
