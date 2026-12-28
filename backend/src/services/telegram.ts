@@ -38,7 +38,7 @@ async function send(chat_id:number,reply:string,notification=false){
   for(const [i,chunk] of chunks.entries()){
     const reply_markup=notification||i!==chunks.length-1?undefined:ask?
       {keyboard:[[{text:'Compartilhar meu número',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true}:
-      reply.endsWith(menu)?{keyboard:[['Enviar XML','Consultar averbação'],['Meus CNPJs','Vincular outro CNPJ'],['Cancelar']],resize_keyboard:true}:
+      reply.endsWith(menu)?{keyboard:[[{text:'Enviar XML'},{text:'Consultar averbação'}],[{text:'Meus CNPJs'},{text:'Vincular outro CNPJ'}],[{text:'Cancelar'}]],resize_keyboard:true}:
       {remove_keyboard:true};
     await api('sendMessage',{chat_id,text:chunk,protect_content:true,reply_markup});
   }

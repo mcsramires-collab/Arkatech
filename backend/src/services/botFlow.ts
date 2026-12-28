@@ -69,7 +69,8 @@ export const menu='Envie um XML ou escolha uma opção:\n/consultar — consulta
 const finish=(message:string)=>message+'\n\n'+menu;
 const ask='Informe o CNPJ da transportadora (14 caracteres, com ou sem pontuação).';
 const search='Digite o protocolo, número de averbação ou DD/MM/AAAA [HH:mm] (São Paulo).';
-const list=(ts:Tenant[])=>ts.map((t,i)=>(i+1)+'. '+company(t)).join('\n');
+const list=(ts:Tenant[])=>ts.map((t,i)=>(i+1)+'. '+company(t)+
+  (ts.some(other=>other.id!==t.id&&sameCnpj(other.cnpj,t.cnpj))?' • cadastro '+t.id:'')).join('\n');
 const yes=(text:string)=>/^sim$/i.test(text);
 const no=(text:string)=>/^n[aã]o$/i.test(text);
 function ownAnalyses(chat:number,phone:string){
@@ -137,12 +138,13 @@ export function handle(input:BotInput):string{
   if(xml){
     s.step=undefined;
     if(!ts.length)return finish('Solicite acesso em /empresa.');
-    const candidates=destinations(ts,xml).map(d=>d.t);
-    const ids=candidates.map(t=>t.id);
+    const candidates=destinations(ts,xml);
+    const ids=candidates.map(d=>d.t.id);
     if(!ids.length)return finish('Nenhuma empresa autorizada com apólice compatível. Confira o CNPJ, o documento e as regras no portal.');
     if(ids.length===1)return finish(submit(chat,phone,xml,ref,ids));
     s.step={kind:'choose',ids,xml,ref};
-    return 'Este XML possui mais de um destino possível. Escolha os CNPJs pelo número da lista (1, 1,2 ou Todas). Use /cancelar para sair.\n'+list(candidates);
+    return 'Este XML possui mais de um destino possível. Escolha os CNPJs pelo número da lista (1, 1,2 ou Todas). Use /cancelar para sair.\n'+candidates.map(({t,policies},i)=>(i+1)+'. '+company(t)+' • '+policies.map(p=>p.ramo+' / apólice '+p.numero_apolice).join(', ')+
+      (candidates.some(d=>d.t.id!==t.id&&sameCnpj(d.t.cnpj,t.cnpj))?' • cadastro '+t.id:'')).join('\n');
   }
   const records=db.averbacoes.filter(a=>ts.some(t=>t.id===a.tenant_id&&t.ambiente===a.ambiente))
     .sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp));
@@ -212,7 +214,7 @@ export function handle(input:BotInput):string{
     const found=records.filter(a=>step.ids.includes(a.tenant_id) && (byDate?when(a).startsWith(text):
       !!text && [a.numero_averbacao,a.protocolo_interno_averbacao].includes(text)));
     if(found.length>5)return found.length+' resultados. Refine com horário ou protocolo.';
-    return found.length?found.map(show).join('\n'):'Nenhum resultado. '+search;
+    return finish(found.length?found.map(show).join('\n'):'Nenhum resultado. '+search);
   }
   return menu;
 }

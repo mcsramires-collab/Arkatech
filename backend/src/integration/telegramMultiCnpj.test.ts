@@ -81,7 +81,7 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       expect(await next({contact:{user_id:19871,phone_number:'5511999998888'}})).toContain('CNPJ');
       expect(await say(a.cnpj)).toContain('Empresa A');
       expect(await say('Sim')).toContain('pendente');
-      expect(sent.at(-1)?.reply_markup.keyboard.flat()).toContain('Vincular outro CNPJ');
+      expect(sent.at(-1)?.reply_markup.keyboard.flat().map((b:{text:string})=>b.text)).toContain('Vincular outro CNPJ');
       expect((await decide(a,'approve')).status).toBe(200);
       expect(await next()).toContain('Empresa A');
       expect(await say('Meus CNPJs')).toContain('AUTORIZADO');
@@ -133,7 +133,9 @@ test('Smoke Telegram: menu, múltiplos CNPJs, aprovar/recusar, análise, escolha
       db.channelBlocks.push({tenant:b.id,channel:'TELEGRAM',owner:'insurer:ins',by:'admin'});
       const final=await say('Todas');
       expect(final).toContain('Destino indisponível');expect(final).toContain('duplicado');
-      expect(db.fiscalDocuments).toHaveLength(2);
+      expect(db.averbacoes).toHaveLength(2);
+      expect(db.fiscalDocuments.filter(d=>d.tenant_id==='B')).toHaveLength(1);
+      expect(db.fiscalDocuments.filter(d=>d.tenant_id==='A'&&d.status==='DUPLICADO')).toHaveLength(1);
       expect(await say('Meus CNPJs')).toContain('INDISPONÍVEL / BLOQUEADO');
       expect(await say('/consultar')).not.toContain('Empresa B');
       const before=reads;
