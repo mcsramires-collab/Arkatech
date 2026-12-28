@@ -114,3 +114,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build production backend image
         run: docker build -t arckatech-backend-ci ./backend
+
+      - name: Smoke test backend runtime (porta Easypanel)
+        run: |
+          docker run -d --name arckatech-backend-smoke --network none \
+            -e PORT=80 -e DATA_DIR=/tmp/arckatech-smoke \
+            -e JWT_SECRET=ci-backend-only-test-key arckatech-backend-ci
+          trap 'docker logs arckatech-backend-smoke; docker rm -f arckatech-backend-smoke' EXIT
+          docker exec arckatech-backend-smoke sh -c 'test -x node_modules/.bin/node-pg-migrate && test -x node_modules/.bin/ts-node'
+          for i in $(seq 1 20); do
+            if docker exec arckatech-backend-smoke node -e "fetch('http://127.0.0.1:80/health').then(async r=>{if(!r.ok||(await r.json()).status!=='ONLINE')process.exit(1)}).catch(()=>process.exit(1))"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
