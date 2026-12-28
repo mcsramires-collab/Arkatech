@@ -20,3 +20,15 @@ test('browser sandbox failure remains BLOCKED, unclaimed timeout BLOCKED and cla
   r=b.submit({kind:'portal'});await assert.rejects(r,Blocked);
   r=b.submit({kind:'activation'});b.claim();await assert.rejects(r,Failure);
 });
+test('activation stage errors are accepted by the remote bridge and do not expose raw browser errors',async()=>{
+  const b=new BrowserBridge(1000);
+  for(const [code,expected] of [
+    ['activation_page',/página do convite/],['activation_identity',/destinatário sintético/],
+    ['activation_fields',/campos de nova senha/],['activation_terms',/Termo de Uso/],
+    ['activation_submit',/envio da ficha/],['activation_login',/login do segurado/]
+  ]){
+    const r=b.submit({kind:'activation'}),t=b.claim();
+    assert.equal(b.complete({id:t.id,status:'error',code}),true);
+    await assert.rejects(r,e=>e instanceof Failure&&expected.test(e.message));
+  }
+});
