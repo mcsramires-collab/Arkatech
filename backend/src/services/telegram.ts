@@ -76,7 +76,7 @@ async function download(d:NonNullable<Message['document']>){
 }
 async function sendPortfolio(chat:number,r:PortfolioReply){
   if(r.file){
-    const form=new FormData();form.append('chat_id',String(chat));form.append('protect_content','true');
+    const form=new FormData();form.append('chat_id',String(chat)); // O destinatário autorizado precisa conseguir salvar o CSV no Excel.
     form.append('document',new Blob([r.file.csv],{type:'text/csv;charset=utf-8'}),r.file.filename);
     try{
       const response=await fetch('https://api.telegram.org/bot'+token()+'/sendDocument',{method:'POST',body:form,signal:AbortSignal.timeout(20000),redirect:'error'});

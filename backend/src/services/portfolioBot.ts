@@ -12,7 +12,7 @@ const sessions=new Map<number,Session>();
 export interface PortfolioReply {text:string;rows?:ActionRow[];contact?:boolean;file?:{filename:string;csv:string}}
 const reply=(text:string,rows:ActionRow[]=[]):PortfolioReply=>({text,rows});
 const home:ActionRow[]=[[['🏠 Gestão','home'],['🚚 Transportador','transport']]];
-const back:ActionRow[]=[[['↩ Menu de gestão','home']]];
+const back:ActionRow[]=[[['↩ Menu de gestão','menu']]];
 function session(chat:number){const s=sessions.get(chat);if(s&&s.expires>Date.now())return s;sessions.delete(chat)}
 export function portfolioMode(chat:number){return !!session(chat)}
 export function leavePortfolio(chat:number){sessions.delete(chat)}
@@ -132,7 +132,7 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
       if(action==='period:month')from=now.slice(0,7)+'-01';
       if(!action)[from,to]=text.split(/\s+/);
       const file=csvReport(a,{client:s.client,from,to});s.step='menu';
-      return {...reply('📊 CSV preparado • '+file.rows+' registros • '+from+' a '+to,[...back]),file};
+      return {...reply('📊 CSV preparado • '+file.rows+' registros • '+from+' a '+to+'\nArquivo de uso interno. Guarde com segurança.',[...back]),file};
     }
     if(action==='query'||action==='query:client'){
       requireAccess(a,'relatorios');s.step='query';if(action==='query')delete s.client;
