@@ -10,12 +10,13 @@ try{
   await ctx.route('**/*',async route=>{
     const u=new URL(route.request().url());
     if(u.origin!==origin)return route.abort();
+    if(u.pathname==='/favicon.ico')return route.fulfill({status:204,body:''});
     let html;
     if(u.pathname==='/login')html='<form onsubmit="event.preventDefault();location.href=\'/\'"><input id="email"><input id="senha" type="password"><button>Entrar</button></form>';
     else if(u.pathname==='/')html='<h1>Início</h1>';
     else if(u.pathname==='/segurados/consultar')html='<h1>Consultar Segurados</h1><input placeholder="Buscar por razão social ou CNPJ…"><table><tr><td>Outro cliente - não tocar</td></tr></table>';
     else {mutationAttempt=true;html='<h1>Unexpected route</h1>';}
-    return route.fulfill({status:200,contentType:'text/html',body:html});
+    return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:html});
   });
   const p=await ctx.newPage();p.setDefaultTimeout(3500);
   const c={insurerPortal:origin};
