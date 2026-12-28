@@ -176,6 +176,7 @@ export function handle(input:BotInput):string{
     const existing=ownAnalyses(chat,phone).find(r=>r.cnpj===cnpj&&r.status==='PENDENTE');
     if(existing){s.step=undefined;return finish('Já existe pedido de análise pendente para '+cnpj+'. Aguarde o ADM.')}
     const matches=db.tenants.filter(t=>telegramTenantEligible(t)&&sameCnpj(t.cnpj,cnpj));
+    if(!matches.length&&db.tenants.some(t=>t.ambiente===telegramEnvironment()&&t.status==='ATIVO'&&['SEGURADORA','CORRETORA'].includes(t.role)&&sameCnpj(t.cnpj,cnpj))){s.step=undefined;return finish('Conta de gestão: utilize /gestao e o código de vínculo gerado no portal.')}
     if(matches.length!==1){
       if(telegramEnvironment()!=='teste'){
         s.step=undefined;
@@ -314,7 +315,7 @@ function choiceText(step:Extract<Step,{kind:'choose'}>,ts:Tenant[]){
     }).join('\n')+'\n\nSelecionados: '+(step.selected?.length||0)+' de '+step.ids.length;
 }
 const mainRows:ActionRow[]=[[['📄 Enviar XML','/enviar'],['🔎 Consultar averbação','/consultar']],
-  [['🏢 Meus CNPJs','/empresas'],['➕ Vincular outro CNPJ','/empresa']]];
+  [['🏢 Meus CNPJs','/empresas'],['➕ Vincular outro CNPJ','/empresa']],[['🏢 Gestão de carteira','/gestao']]];
 const cancelRows:ActionRow[]=[[['✖ Cancelar','/cancelar']]];
 const backRows:ActionRow[]=[[['↩ Outra consulta','ui:filters'],['🏠 Menu','/menu']]];
 function rowsFor(chat:number,s:Session):ActionRow[]{

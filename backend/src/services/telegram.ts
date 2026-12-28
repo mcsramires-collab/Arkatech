@@ -1,3 +1,5 @@
+import { handlePortfolio, portfolioMode, leavePortfolio, portfolioCallback, portfolioMarkup, canDownloadPortfolio, type PortfolioReply } from './portfolioBot';
+import { deliverPortfolioNotifications, actorForLink, has } from './portfolioAccess';
 import { dbStore as db } from './dbStore';
 import { handle, expireSessions, canReceive, buttonsFor, takeButton } from './botFlow';
 import { messageHtml, formatCnpj } from './telegramPresentation';
@@ -48,10 +50,10 @@ export function privateSender(m:Message){
   return m.chat.type==='private' && !!m.from && !m.from.is_bot && m.chat.id===m.from.id &&
     (!m.contact || (!m.forward_origin && m.contact.user_id===m.from.id));
 }
-async function download(d:NonNullable<Message['document']>){
-  if(!d.file_name?.toLowerCase().endsWith('.xml') || !d.file_size || d.file_size>limit)throw Error('XML');
+async function downloadBytes(d:NonNullable<Message['document']>,ext:'xml'|'pdf'){
+  if(!d.file_name?.toLowerCase().endsWith('.'+ext) || !d.file_size || d.file_size>limit)throw Error('ARQUIVO');
   const f=await api<{file_path:string}>('getFile',{file_id:d.file_id});
-  if(!/^[\w/-]+\.xml$/i.test(f.file_path))throw Error('XML');
+  if(!/^[\w/-]+\.(xml|pdf)$/i.test(f.file_path)||!f.file_path.toLowerCase().endsWith('.'+ext))throw Error('ARQUIVO');
   const r=await fetch('https://api.telegram.org/file/bot'+token()+'/'+f.file_path,
     {signal:AbortSignal.timeout(15000),redirect:'error'});
   if(!r.ok || !r.body)throw Error('XML');
@@ -65,18 +67,37 @@ async function download(d:NonNullable<Message['document']>){
     if(bytes>limit){await reader.cancel();throw Error('XML')}
     chunks.push(value);
   }
-  const xml=Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks);
+}
+async function download(d:NonNullable<Message['document']>){
+  const xml=(await downloadBytes(d,'xml')).toString('utf8');
   if(!xml.trimStart().startsWith('<')||/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error('XML');
   return xml;
+}
+async function sendPortfolio(chat:number,r:PortfolioReply){
+  if(r.file){
+    const form=new FormData();form.append('chat_id',String(chat));form.append('protect_content','true');
+    form.append('document',new Blob([r.file.csv],{type:'text/csv;charset=utf-8'}),r.file.filename);
+    try{
+      const response=await fetch('https://api.telegram.org/bot'+token()+'/sendDocument',{method:'POST',body:form,signal:AbortSignal.timeout(20000),redirect:'error'});
+      const result=await response.json() as {ok:boolean};
+      if(!response.ok||!result.ok)throw Error('sendDocument');
+    }catch{r={...r,text:'⚠️ Não foi possível entregar o CSV. Solicite novamente.',file:undefined}}
+  }
+  const chunks=r.text.match(/[\s\S]{1,1900}/gu)||[];
+  for(const [i,chunk] of chunks.entries())await api('sendMessage',{chat_id:chat,text:messageHtml(chunk),parse_mode:'HTML',protect_content:true,reply_markup:i===chunks.length-1?portfolioMarkup(chat,r):undefined});
 }
 async function receive(u:Update){
   const cb=u.callback_query;
   if(cb){
     const chat=cb.message?.chat;
     const valid=chat?.type==='private'&&chat.id===cb.from.id&&!cb.from.is_bot;
-    const action=valid&&cb.data?takeButton(chat!.id,cb.data):undefined;
+    const bo=cb.data?.startsWith('bo:');
+    const action=valid&&cb.data?(bo?portfolioCallback(chat!.id,cb.data):!portfolioMode(chat!.id)?takeButton(chat!.id,cb.data):undefined):undefined;
     await api('answerCallbackQuery',{callback_query_id:cb.id,...(!action?{text:'Menu expirado. Envie /start para continuar.',show_alert:true}:{})});
     if(!action||action==='noop')return;
+    if(action==='transport'){leavePortfolio(chat!.id);return send(chat!.id,handle({chat:chat!.id,name:cb.from.first_name,ref:String(u.update_id),text:'/start'}))}
+    if(bo||action==='/gestao')return sendPortfolio(chat!.id,await handlePortfolio({chat:chat!.id,action}));
     let reply:string;
     try{reply=handle({chat:chat!.id,name:cb.from.first_name,ref:String(u.update_id),action})}
     catch{reply='Não foi possível concluir. Consulte antes de reenviar.'}
@@ -89,6 +110,13 @@ async function receive(u:Update){
   let reply:string;
   try{
     const chat=m.chat.id;
+    if(m.text==='/start'||m.text==='/transportador')leavePortfolio(chat);
+    if(m.text==='/gestao'||portfolioMode(chat)){
+      if(m.document&&!canDownloadPortfolio(chat))return sendPortfolio(chat,{text:'Abra um rascunho de cadastro antes de anexar o PDF.'});
+      let pdf: {filename:string;buffer:Buffer}|undefined;
+      try{if(m.document)pdf={filename:m.document.file_name||'documento.pdf',buffer:await downloadBytes(m.document,'pdf')}}catch{return sendPortfolio(chat,{text:'⚠️ Envie um PDF válido de até 5 MiB.'})}
+      return sendPortfolio(chat,await handlePortfolio({chat,text:m.text,phone:m.contact?.phone_number,pdf}));
+    }
     if(m.document && !canReceive(chat))return send(chat,'Compartilhe seu contato com /start e aguarde a aprovação do ADM.');
     reply=handle({chat,name:m.from!.first_name,ref:String(u.update_id),text:m.text,
       phone:m.contact?.phone_number,xml:m.document?await download(m.document):undefined});
@@ -154,6 +182,12 @@ export async function pollOnce(){
       if(updated===r.updated){r.notifyAttemptAt=Date.now();db.persist()}
       console.warn('Aviso de análise Telegram pendente')
     }
+  }
+  await deliverPortfolioNotifications((chat,text)=>send(chat,text,true));
+  for(const d of db.portfolioDrafts.filter(d=>d.notify&&d.env===env).slice(0,10)){
+    const l=db.portfolioLinks.find(l=>l.userId===d.userId&&l.tenantId===d.tenantId&&l.status==='ATIVO'&&l.chat&&l.env===env);
+    if(!l)continue;
+    try{const a=actorForLink(l.chat!,l.id);if(!has(a,'clientes')&&!has(a,'apolices')&&!has(a,'coberturas'))continue;await send(l.chat!,'📬 Solicitação de gestão: '+d.status+' • consulte /gestao.',true);d.notify=false;db.persist()}catch{/* retry */}
   }
   const updates=await api<Update[]>('getUpdates',{offset:db.telegramOffset,limit:10,timeout:10,allowed_updates:['message','callback_query']});
   for(const u of updates){

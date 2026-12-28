@@ -71,12 +71,13 @@ export function criarApprovalRequest(
   return approvalRequest;
 }
 
+export interface DelegatedApplyOptions { ambiente?: Tenant['ambiente']; deferPersist?: boolean }
 type AplicarResultado =
   | { ok: true; [key: string]: any }
   | { ok: false; codigo: 'conflito' | 'nao_encontrado' | 'erro'; mensagem: string; [key: string]: any };
 
 // --- CRIAR_CLIENTE (mesma lógica de POST /broker/clients, duplicada para o fluxo de aprovação) ---
-function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Record<string, any>): AplicarResultado {
+function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const {
     cnpj,
     razao_social,
@@ -124,7 +125,10 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
       mensagem: 'CNPJ inválido. São aceitos CNPJs numéricos e alfanuméricos com 14 posições.'
     };
   }
-  let tenant = dbStore.tenants.find((t) => normalizeCnpj(t.cnpj) === cnpjLimpo);
+  const ambiente=options.ambiente||'producao';
+  const matches=dbStore.tenants.filter(t=>normalizeCnpj(t.cnpj)===cnpjLimpo&&(!options.ambiente||(t.ambiente===ambiente&&t.role==='TRANSPORTADOR')));
+  if(options.ambiente&&matches.length>1)return {ok:false,codigo:'conflito',mensagem:'Cadastro ambíguo no ambiente.'};
+  let tenant = matches[0];
   let cliente_novo = false;
 
   if (tenant) {
@@ -142,13 +146,13 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
     }
   } else {
     cliente_novo = true;
-    const integrationCredentials = createClientCredentialsSync('prod_segurado');
+    const integrationCredentials = createClientCredentialsSync(ambiente+'_segurado');
     tenant = {
-      id: `tenant_${cnpjLimpo}_${Date.now()}`,
+      id: options.ambiente?uuidv4():`tenant_${cnpjLimpo}_${Date.now()}`,
       cnpj,
       razao_social,
       status: 'ATIVO',
-      ambiente: 'producao',
+      ambiente,
       client_id: integrationCredentials.client_id,
       client_secret_hash: integrationCredentials.client_secret_hash,
       role: 'TRANSPORTADOR',
@@ -165,7 +169,7 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
   }
 
   const newPolicy: Policy = {
-    id: `pol_${String(ramoNormalizado).toLowerCase()}_${Date.now()}`,
+    id: options.ambiente?uuidv4():`pol_${String(ramoNormalizado).toLowerCase()}_${Date.now()}`,
     numero_apolice,
     ramo,
     tenant_id: tenant.id,
@@ -181,14 +185,14 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
     aceita_averbacao_como_destinatario: Boolean(aceita_averbacao_como_destinatario)
   };
   dbStore.policies.push(newPolicy);
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
 
   return { ok: true, tenant, policy: newPolicy, cliente_novo };
 }
 
 // --- EDITAR_CLIENTE — campos cadastrais/contato do segurado (não inclui status/ambiente/cnpj,
 // que seguem exclusivos do Portal ARCKATECH via /admin/tenants/:id) ---
-function aplicarEditarCliente(payload: Record<string, any>): AplicarResultado {
+function aplicarEditarCliente(payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const {
     tenant_id,
     razao_social,
@@ -235,13 +239,13 @@ function aplicarEditarCliente(payload: Record<string, any>): AplicarResultado {
   if (uf !== undefined) tenant.uf = uf;
   if (cep !== undefined) tenant.cep = cep;
 
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
   return { ok: true, tenant };
 }
 
 // --- CRIAR_APOLICE — nova apólice para um segurado JÁ existente (tenant_id obrigatório;
 // diferente de CRIAR_CLIENTE, que também cria o tenant quando não existe) ---
-function aplicarCriarApolice(insurerId: string, brokerId: string, payload: Record<string, any>): AplicarResultado {
+function aplicarCriarApolice(insurerId: string, brokerId: string, payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const {
     tenant_id,
     co_broker_id,
@@ -299,14 +303,14 @@ function aplicarCriarApolice(insurerId: string, brokerId: string, payload: Recor
     aceita_averbacao_como_destinatario: Boolean(aceita_averbacao_como_destinatario)
   };
   dbStore.policies.push(newPolicy);
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
 
   return { ok: true, tenant, policy: newPolicy };
 }
 
 // --- EDITAR_APOLICE — campos operacionais (não permite trocar ramo/insurer_id/broker_id: isso
 // é reatribuição de carteira, mantido exclusivo do Portal ARCKATECH via /admin/policies/:id) ---
-function aplicarEditarApolice(payload: Record<string, any>): AplicarResultado {
+function aplicarEditarApolice(payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const { policy_id, status, permitir_inativo_vencido, numero_apolice, vigencia_inicio, vigencia_fim, lmi } = payload;
   const policy = dbStore.policies.find((p) => p.id === policy_id);
   if (!policy) {
@@ -320,12 +324,12 @@ function aplicarEditarApolice(payload: Record<string, any>): AplicarResultado {
   if (vigencia_fim !== undefined) policy.vigencia_fim = vigencia_fim;
   if (lmi !== undefined) policy.lmi = lmi === null || lmi === '' ? undefined : Number(lmi);
 
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
   return { ok: true, policy };
 }
 
 // --- CRIAR_COBERTURA_ADICIONAL — ativa uma InsurerCoverage numa apólice específica com valor real ---
-function aplicarCriarCobertura(payload: Record<string, any>): AplicarResultado {
+function aplicarCriarCobertura(payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const { policy_id, insurer_coverage_id, valor, desconta_lmi } = payload;
   const policy = dbStore.policies.find((p) => p.id === policy_id);
   if (!policy) {
@@ -358,12 +362,12 @@ function aplicarCriarCobertura(payload: Record<string, any>): AplicarResultado {
     updated_at: now
   };
   dbStore.policyCoverageValues.push(newValue);
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
   return { ok: true, coverage_value: newValue };
 }
 
 // --- EDITAR_COBERTURA_ADICIONAL — altera valor/desconta_lmi de uma cobertura já ativada ---
-function aplicarEditarCobertura(payload: Record<string, any>): AplicarResultado {
+function aplicarEditarCobertura(payload: Record<string, any>, options:DelegatedApplyOptions={}): AplicarResultado {
   const { id, valor, desconta_lmi } = payload;
   const value = dbStore.policyCoverageValues.find((v) => v.id === id);
   if (!value) {
@@ -374,7 +378,7 @@ function aplicarEditarCobertura(payload: Record<string, any>): AplicarResultado 
   if (desconta_lmi !== undefined) value.desconta_lmi = Boolean(desconta_lmi);
   value.updated_at = new Date().toISOString();
 
-  dbStore.persist();
+  if(!options.deferPersist)dbStore.persist();
   return { ok: true, coverage_value: value };
 }
 
@@ -388,21 +392,21 @@ export function aplicarAcaoDelegada(
   action: DelegationAction,
   insurerId: string,
   brokerId: string,
-  payload: Record<string, any>
+  payload: Record<string, any>, options:DelegatedApplyOptions={}
 ): AplicarResultado {
   switch (action) {
     case 'CRIAR_CLIENTE':
-      return aplicarCriarCliente(insurerId, brokerId, payload);
+      return aplicarCriarCliente(insurerId, brokerId, payload, options);
     case 'EDITAR_CLIENTE':
-      return aplicarEditarCliente(payload);
+      return aplicarEditarCliente(payload, options);
     case 'CRIAR_APOLICE':
-      return aplicarCriarApolice(insurerId, brokerId, payload);
+      return aplicarCriarApolice(insurerId, brokerId, payload, options);
     case 'EDITAR_APOLICE':
-      return aplicarEditarApolice(payload);
+      return aplicarEditarApolice(payload, options);
     case 'CRIAR_COBERTURA_ADICIONAL':
-      return aplicarCriarCobertura(payload);
+      return aplicarCriarCobertura(payload, options);
     case 'EDITAR_COBERTURA_ADICIONAL':
-      return aplicarEditarCobertura(payload);
+      return aplicarEditarCobertura(payload, options);
     default:
       return { ok: false, codigo: 'erro', mensagem: `Ação de delegação desconhecida: ${action}.` };
   }

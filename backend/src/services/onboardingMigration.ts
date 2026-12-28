@@ -193,7 +193,7 @@ function extractDocumentType(text: string): OnboardingDocumentType {
   return 'DESCONHECIDO';
 }
 
-function extractFields(textInput: string): {
+export function extractFields(textInput: string): {
   fields: OnboardingExtractedFields;
   ramos: MigrationRamoCode[];
   warnings: string[];

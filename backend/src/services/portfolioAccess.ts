@@ -1,0 +1,214 @@
+import { randomBytes, randomUUID, createHash } from 'crypto';
+import { dbStore as db } from './dbStore';
+import { allowed, telegramEnvironment } from './channelAccess';
+import { sameCnpj } from '../utils/cnpj';
+import type { Tenant, TenantUser, RbacProfile, Policy, Averbacao } from '../types';
+
+export class PortfolioError extends Error {
+  constructor(public status:number, message:string){super(message)}
+}
+export const deny=()=>{throw new PortfolioError(403,'Operação indisponível para este perfil ou carteira.')};
+export const bad=(msg:string)=>{throw new PortfolioError(400,msg)};
+export interface PortfolioActor {user:TenantUser; tenant:Tenant; profile:RbacProfile; role:'SEGURADORA'|'CORRETORA'; owner:string}
+export function actorFor(userId:string,tenantId:string):PortfolioActor {
+  const user=db.tenantUsers.find(u=>u.id===userId&&u.tenant_id===tenantId&&u.status==='ATIVO');
+  const t=db.tenants.find(t=>t.id===tenantId&&t.status==='ATIVO');
+  if(!user||!t||!(t.role==='SEGURADORA'||t.role==='CORRETORA'))throw new PortfolioError(403,'Conta de gestão indisponível.');
+  const owners=(t.role==='SEGURADORA'?db.insurers:db.brokers).filter(o=>o.tenant_id===t.id);
+  const owner=owners.length===1?owners[0]:undefined;
+  const profile=db.rbacProfiles.find(p=>p.id===user.rbac_profile_id&&p.owner_type===t.role&&p.owner_id===owner?.id);
+  if(!owner||!profile)throw new PortfolioError(403,'Perfil de acesso indisponível.');
+  return {user,tenant:t,profile,role:t.role,owner:owner.id};
+}
+export function has(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=false){
+  const v=a.profile.permissions[key];return edit?v==='editar':v==='ver'||v==='editar';
+}
+export function requireAccess(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=false){if(!has(a,key,edit))deny()}
+export function botEnabled(a:PortfolioActor){
+  return a.tenant.ambiente===telegramEnvironment()&&allowed(a.tenant.id,'TELEGRAM')&&
+    (a.tenant.ambiente==='teste'||process.env.TELEGRAM_BACKOFFICE_PRODUCTION==='true');
+}
+export function belongs(a:PortfolioActor,p:Policy){
+  const t=db.tenants.find(t=>t.id===p.tenant_id);
+  return !!t&&t.ambiente===a.tenant.ambiente&&t.role==='TRANSPORTADOR'&&
+    (a.role==='SEGURADORA'?p.insurer_id===a.owner:[p.broker_id,p.co_broker_id,p.assessoria_id].includes(a.owner));
+}
+export function policies(a:PortfolioActor){return db.policies.filter(p=>belongs(a,p))}
+export function clients(a:PortfolioActor){
+  if(!has(a,'clientes')&&!has(a,'relatorios'))deny();
+  const ids=new Set(policies(a).map(p=>p.tenant_id));
+  return db.tenants.filter(t=>ids.has(t.id)).map(t=>({id:t.id,cnpj:t.cnpj,name:t.razao_social}));
+}
+export function clientById(a:PortfolioActor,id:string){
+  const t=clients(a).find(t=>t.id===id);if(!t)throw new PortfolioError(403,'Segurado fora da carteira.');return t;
+}
+export function portfolioInsurers(a:PortfolioActor){
+  const ids=new Set(a.role==='SEGURADORA'?[a.owner]:[
+    ...policies(a).map(p=>p.insurer_id),...db.delegationPermissions.filter(d=>d.broker_id===a.owner).map(d=>d.insurer_id),
+    ...db.delegationExceptions.filter(d=>d.broker_id===a.owner).map(d=>d.insurer_id)]);
+  return db.insurers.filter(i=>ids.has(i.id)&&db.tenants.some(t=>t.id===i.tenant_id&&t.role==='SEGURADORA'&&t.status==='ATIVO'&&t.ambiente===a.tenant.ambiente)).map(i=>({id:i.id,name:i.nome_fantasia||i.razao_social||i.nome}));
+}
+export function portfolioBrokers(a:PortfolioActor,insurerId:string){
+  const ids=new Set(a.role==='CORRETORA'?[a.owner]:[
+    ...policies(a).filter(p=>p.insurer_id===insurerId).flatMap(p=>[p.broker_id,p.co_broker_id,p.assessoria_id]),
+    ...db.delegationPermissions.filter(d=>d.insurer_id===insurerId).map(d=>d.broker_id),...db.delegationExceptions.filter(d=>d.insurer_id===insurerId).map(d=>d.broker_id)]);
+  return db.brokers.filter(b=>ids.has(b.id)&&db.tenants.some(t=>t.id===b.tenant_id&&t.role==='CORRETORA'&&t.status==='ATIVO'&&t.ambiente===a.tenant.ambiente)).map(b=>({id:b.id,name:b.nome_fantasia||b.razao_social||b.nome,partner:b.partner_type||'CORRETORA'}));
+}
+export interface PortfolioLink {id:string;userId:string;tenantId:string;env:Tenant['ambiente'];status:'CODE'|'PENDENTE'|'ATIVO'|'REVOGADO'|'RECUSADO';codeHash?:string;expires?:number;chat?:number;phone?:string;created:string;updated:string;by?:string;notify?:boolean}
+const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
+const activeStatus=(s:PortfolioLink)=>['CODE','PENDENTE','ATIVO'].includes(s.status);
+export function issueCode(a:PortfolioActor){
+  if(!botEnabled(a))deny();
+  if(db.portfolioLinks.some(l=>l.userId===a.user.id&&l.tenantId===a.tenant.id&&['PENDENTE','ATIVO'].includes(l.status)))bad('Já existe vínculo. Revogue-o antes de emitir outro código.');
+  db.portfolioLinks=db.portfolioLinks.filter(l=>!(l.userId===a.user.id&&l.status==='CODE'));
+  if(db.portfolioLinks.length>=10000)throw new PortfolioError(429,'Limite de vínculos atingido.');
+  const code=randomBytes(12).toString('hex');
+  const now=new Date().toISOString();
+  const link:PortfolioLink={id:randomUUID(),userId:a.user.id,tenantId:a.tenant.id,env:a.tenant.ambiente,status:'CODE',codeHash:digest(code),expires:Date.now()+10*60000,created:now,updated:now};
+  db.portfolioLinks.push(link);db.persist();return code;
+}
+export function consumeCode(code:string,cnpj:string,chat:number,phone:string){
+  if(!/^[a-f0-9]{24}$/i.test(code)||!/^55[1-9]\d\d{8,9}$/.test(phone))bad('Código inválido ou expirado.');
+  const l=db.portfolioLinks.find(x=>x.status==='CODE'&&x.codeHash===digest(code.toLowerCase())&&Number(x.expires)>Date.now()&&x.env===telegramEnvironment());
+  if(!l)throw new PortfolioError(400,'Código inválido ou expirado.');
+  const a=actorFor(l.userId,l.tenantId);
+  if(!botEnabled(a)||!sameCnpj(a.tenant.cnpj,cnpj))deny();
+  if(db.portfolioLinks.some(x=>x.id!==l.id&&x.chat===chat&&x.tenantId===l.tenantId&&activeStatus(x)))bad('Já existe vínculo deste chat nesta empresa.');
+  l.status='PENDENTE';l.chat=chat;l.phone=phone;l.updated=new Date().toISOString();delete l.codeHash;delete l.expires;db.persist();return l;
+}
+export function decideLink(a:PortfolioActor,id:string,action:'approve'|'reject'|'revoke'){
+  const l=db.portfolioLinks.find(l=>l.id===id&&l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente);
+  if(!l)throw new PortfolioError(404,'Vínculo não encontrado.');
+  if(action!=='revoke'||l.userId!==a.user.id)requireAccess(a,'usuarios',true);
+  if(action==='approve'){
+    if(l.status!=='PENDENTE'||!botEnabled(a)||!botEnabled(actorFor(l.userId,l.tenantId)))deny();
+    l.status='ATIVO';
+  }else if(action==='reject'&&l.status==='PENDENTE')l.status='RECUSADO';
+  else if(action==='revoke'&&activeStatus(l))l.status='REVOGADO';
+  else bad('Situação do vínculo incompatível.');
+  delete l.codeHash;delete l.expires;l.by=a.user.id;l.updated=new Date().toISOString();l.notify=!!l.chat;db.persist();return l.status;
+}
+export function linksForChat(chat:number){
+  return db.portfolioLinks.filter(l=>l.chat===chat&&l.env===telegramEnvironment()&&l.status==='ATIVO').flatMap(l=>{
+    try{const a=actorFor(l.userId,l.tenantId);return botEnabled(a)?[{link:l,actor:a}]:[]}catch{return []}
+  });
+}
+export function actorForLink(chat:number,id:string){
+  const entry=linksForChat(chat).find(x=>x.link.id===id);if(!entry)throw new PortfolioError(403,'Vínculo revogado ou indisponível.');return entry.actor;
+}
+
+const dayFmt=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+export function localDay(date:Date|string){
+  const d=new Date(date);if(!Number.isFinite(d.getTime()))return '';
+  const p=Object.fromEntries(dayFmt.formatToParts(d).map(x=>[x.type,x.value]));return p.year+'-'+p.month+'-'+p.day;
+}
+export function shift(day:string,n:number){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
+export function validDay(day:string){return /^20\d\d-\d\d-\d\d$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day}
+export interface ReportFilter {client?:string;from:string;to:string;status?:string}
+export const statuses=['SUCESSO','ERRO','PENDENTE_APROVACAO','PENDENTE_ENVIO','CANCELADO','CANCELADO_NAO_AVERBADO'];
+export function reportRows(a:PortfolioActor,filter:ReportFilter){
+  requireAccess(a,'relatorios');
+  if(!validDay(filter.from)||!validDay(filter.to)||filter.from>filter.to||Date.parse(filter.to)-Date.parse(filter.from)>92*86400000||filter.to>localDay(new Date()))bad('Selecione um período válido de até 93 dias.');
+  if(filter.status&&!statuses.includes(filter.status))bad('Status inválido.');
+  if(filter.client)clientById(a,filter.client);
+  const scoped=new Map(policies(a).filter(p=>!filter.client||p.tenant_id===filter.client).map(p=>[p.id,p]));
+  return db.averbacoes.filter(x=>{
+    const p=scoped.get(x.policy_id),day=localDay(x.timestamp);
+    return p&&x.tenant_id===p.tenant_id&&x.ambiente===a.tenant.ambiente&&day>=filter.from&&day<=filter.to&&(!filter.status||filter.status===x.status);
+  }).sort((x,y)=>y.timestamp.localeCompare(x.timestamp));
+}
+const safeCell=(v:unknown)=>{
+  let s=String(v??'');
+  if(/^[\s\uFEFF]*[=+\-@\t\r]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+};
+const money=(v:number|undefined)=>Number.isFinite(v)?Number(v).toFixed(2).replace('.',','):'';
+export function csvReport(a:PortfolioActor,filter:ReportFilter){
+  const rows=reportRows(a,filter);
+  if(rows.length>10000)bad('Mais de 10.000 registros. Reduza o período ou selecione um cliente.');
+  const policyMap=new Map(policies(a).map(p=>[p.id,p]));
+  const clientMap=new Map(clients(a).map(t=>[t.id,t]));
+  const csv=[['Ambiente','CNPJ segurado','Segurado','Seguradora','Ramo','Apólice','Documento','Tipo','Protocolo','Averbação','Situação','Data/hora ISO','Valor carga (BRL)','Valor considerado (BRL)','Código','Cancelado em ISO'],
+    ...rows.map(x=>{
+      const p=policyMap.get(x.policy_id)!;const t=clientMap.get(x.tenant_id)!;
+      return [x.ambiente,t.cnpj,t.name,db.insurers.find(i=>i.id===p.insurer_id)?.nome||'',p.ramo,p.numero_apolice,x.numero_documento,x.tipo_documento,x.protocolo_interno_averbacao,x.numero_averbacao,x.status,x.timestamp,money(x.valor_carga),money(x.valor_considerado_averbacao),x.codigo_resposta,x.cancelado_em];
+    })].map(r=>r.map(safeCell).join(';')).join('\r\n');
+  return {filename:'averbacoes-'+a.tenant.ambiente+'-'+filter.from+'-'+filter.to+'.csv',csv:'\uFEFF'+csv,rows:rows.length};
+}
+
+export const metrics=['RECUSAS','VALOR_AVERBADO','DOCUMENTOS','CANCELAMENTOS','PENDENCIAS'] as const;
+export type Metric=typeof metrics[number];
+export type Cadence='DIARIO'|'SEMANAL'|'MENSAL'|'IMEDIATO';
+export interface PortfolioFavorite {id:string;userId:string;tenantId:string;clientId:string;env:Tenant['ambiente'];metrics:Metric[];cadence:Cadence;created:string;updated:string;lastPeriod?:string;seenRefusals?:string[];attemptAt?:number}
+export function favorites(a:PortfolioActor){
+  requireAccess(a,'relatorios');
+  const ids=new Set(clients(a).map(t=>t.id));return db.portfolioFavorites.filter(f=>f.userId===a.user.id&&f.tenantId===a.tenant.id&&f.env===a.tenant.ambiente&&ids.has(f.clientId));
+}
+export function saveFavorite(a:PortfolioActor,clientId:string,selected:Metric[],cadence:Cadence){
+  requireAccess(a,'relatorios');clientById(a,clientId);
+  if(!Array.isArray(selected)||!selected.length||selected.some(m=>!metrics.includes(m))||!['DIARIO','SEMANAL','MENSAL','IMEDIATO'].includes(cadence)||(cadence==='IMEDIATO'&&(selected.length!==1||selected[0]!=='RECUSAS')))bad('Selecione indicadores válidos; imediato disponível apenas para recusas.');
+  const old=favorites(a).find(f=>f.clientId===clientId&&f.cadence===cadence);const now=new Date().toISOString();
+  if(!old&&favorites(a).length>=50)bad('Limite de 50 regras de monitoramento por usuário.');
+  const f:PortfolioFavorite={id:old?.id||randomUUID(),userId:a.user.id,tenantId:a.tenant.id,clientId,env:a.tenant.ambiente,metrics:[...new Set(selected)],cadence,created:now,updated:now};
+  if(old)db.portfolioFavorites=db.portfolioFavorites.filter(x=>x.id!==old.id);
+  db.portfolioFavorites.push(f);db.persist();return f;
+}
+export function removeFavorite(a:PortfolioActor,id:string){
+  requireAccess(a,'relatorios');
+  const f=db.portfolioFavorites.find(x=>x.id===id&&x.userId===a.user.id&&x.tenantId===a.tenant.id);if(!f)deny();
+  db.portfolioFavorites=db.portfolioFavorites.filter(x=>x.id!==id);db.persist();
+}
+export function periodFor(cadence:Cadence,now:Date){
+  const day=localDay(now);
+  if(cadence==='DIARIO')return {from:shift(day,-1),to:shift(day,-1)};
+  if(cadence==='SEMANAL'){
+    const dow=(new Date(day+'T12:00:00Z').getUTCDay()+6)%7;const mon=shift(day,-dow);
+    return {from:shift(mon,-7),to:shift(mon,-1)};
+  }
+  const first=day.slice(0,7)+'-01',end=shift(first,-1);
+  return {from:end.slice(0,7)+'-01',to:end};
+}
+export function monitorSummary(a:PortfolioActor,clientId:string,from:string,to:string){
+  const rows=reportRows(a,{client:clientId,from,to});
+  const scoped=new Set(policies(a).filter(p=>p.tenant_id===clientId).map(p=>p.id));
+  const inPeriod=(s?:string)=>!!s&&localDay(s)>=from&&localDay(s)<=to;
+  const cancelled=db.averbacoes.filter(x=>x.tenant_id===clientId&&scoped.has(x.policy_id)&&x.ambiente===a.tenant.ambiente&&x.status==='CANCELADO'&&inPeriod(x.cancelado_em)).length;
+  // FiscalDocument does not have environment itself; require matched tenant and attempted policy to avoid exposing another insurer.
+  const docs=db.fiscalDocuments.filter(d=>d.tenant_id===clientId&&inPeriod(d.received_at)&&d.policy_ids_attempted.some(id=>scoped.has(id))).length;
+  return {RECUSAS:rows.filter(x=>x.status==='ERRO').length,VALOR_AVERBADO:rows.filter(x=>x.status==='SUCESSO').reduce((s,x)=>s+(Number.isFinite(x.valor_considerado_averbacao)?x.valor_considerado_averbacao:0),0),DOCUMENTOS:docs,CANCELAMENTOS:cancelled,PENDENCIAS:rows.filter(x=>x.status==='PENDENTE_APROVACAO'||x.status==='PENDENTE_ENVIO').length};
+}
+export function metricText(metric:Metric,value:number){
+  const labels:Record<Metric,string>={RECUSAS:'Registros recusados',VALOR_AVERBADO:'Valor considerado (sucesso)',DOCUMENTOS:'Documentos recebidos com tentativa na carteira',CANCELAMENTOS:'Averbações canceladas no período',PENDENCIAS:'Registros pendentes'};
+  return labels[metric]+': '+(metric==='VALOR_AVERBADO'?value.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):String(value));
+}
+export async function deliverPortfolioNotifications(send:(chat:number,text:string)=>Promise<void>,now=new Date()){
+  for(const link of db.portfolioLinks.filter(l=>l.notify&&l.chat&&l.env===telegramEnvironment()).slice(0,10)){
+    try{await send(link.chat!,'📬 Vínculo de gestão: '+link.status+'. Use /gestao para consultar.');link.notify=false;db.persist()}catch{/* retry */}
+  }
+  const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(now));
+  let deliveries=0;
+  for(const f of db.portfolioFavorites.filter(f=>f.env===telegramEnvironment()).sort((x,y)=>(x.attemptAt||0)-(y.attemptAt||0))){
+    if(deliveries>=10)break;
+    if(now.getTime()-(f.attemptAt||0)<60000)continue;
+    const l=db.portfolioLinks.find(x=>x.userId===f.userId&&x.tenantId===f.tenantId&&x.status==='ATIVO'&&x.chat&&x.env===f.env);
+    if(!l)continue;
+    try{
+      const a=actorForLink(l.chat!,l.id);requireAccess(a,'relatorios');const c=clientById(a,f.clientId);
+      if(f.cadence==='IMEDIATO'){
+        const rows=reportRows(a,{client:f.clientId,from:[localDay(new Date(f.created)),shift(localDay(now),-7)].sort().at(-1)!,to:localDay(now),status:'ERRO'});
+        const recent=rows.filter(r=>Date.parse(r.decidido_em||r.timestamp)>=Date.parse(f.created)&&!(f.seenRefusals||[]).includes(r.id)).slice(0,10);
+        if(!recent.length)continue;
+        f.attemptAt=now.getTime();deliveries++;db.persist();
+        await send(l.chat!,'⚠️ Recusas identificadas • '+c.name+'\n'+recent.map(r=>(r.numero_documento||'—')+' • '+r.codigo_resposta+' • '+r.protocolo_interno_averbacao).join('\n'));
+        f.seenRefusals=[...new Set([...(f.seenRefusals||[]),...recent.map(r=>r.id)])].slice(-10000);db.persist();continue;
+      }
+      if(hour<8)continue;
+      const period=periodFor(f.cadence,now);
+      if(f.lastPeriod===period.to||localDay(f.created)>period.to)continue;
+      const totals=monitorSummary(a,f.clientId,period.from,period.to);
+      f.attemptAt=now.getTime();deliveries++;db.persist();
+      await send(l.chat!,'📊 Monitoramento '+f.cadence+'\nEmpresa: '+c.name+'\nAmbiente: '+a.tenant.ambiente+'\n'+period.from+' a '+period.to+'\n'+f.metrics.map(m=>metricText(m,totals[m])).join('\n'));
+      f.lastPeriod=period.to;db.persist();
+    }catch{/* escopo revogado ou falha de entrega: não enviar dados */}
+  }
+}

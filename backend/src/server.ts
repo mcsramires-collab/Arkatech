@@ -1,4 +1,5 @@
 import { bootstrapAdmin, internalAccess } from './services/internalAccess';
+import { portfolioRouter } from './routes/portfolio';
 import { channelRouter } from "./routes/channelAccess";
 import { pollTelegram } from "./services/telegram";
 import express from 'express';
@@ -51,6 +52,7 @@ app.get('/health', (req, res) => {
 
 // Rotas da Aplicação
 app.use('/api/v1',channelRouter);
+app.use('/api/v1/portfolio',portfolioRouter);
 app.use('/api/v1/contracts', contractRoutes);
 app.use('/api/v1/auth', internalAccess);
 app.use('/api/v1/auth', portalIdentityRoutes);

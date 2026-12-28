@@ -1,3 +1,5 @@
+import { actorFor, PortfolioError } from '../services/portfolioAccess';
+import { resolveManaged, publicDraft } from '../services/portfolioIntake';
 import { normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
@@ -62,6 +64,16 @@ router.post('/approval-requests/:id/resolve', requirePermission('delegacao_corre
   }
   if (request.status !== 'PENDENTE') {
     return res.status(409).json({ status: 'erro', mensagem: 'Esta solicitação já foi resolvida anteriormente.' });
+  }
+
+  // Solicitações iniciadas no canal de gestão usam a mesma fila, mas exigem identidade pessoal,
+  // escopo de ambiente, revalidação do solicitante e revisão do rascunho.
+  if(dbStore.portfolioDrafts.some(d=>d.approvalId===request.id)){
+    if(ator?.actor_type!=='SEGURADORA'||!ator.tenant_id)return res.sendStatus(403);
+    try{
+      const d=await resolveManaged(actorFor(ator.user_id,ator.tenant_id),request.id,status);
+      return res.json({status:'sucesso',request,resultado:publicDraft(d)});
+    }catch(e){return res.status(e instanceof PortfolioError?e.status:500).json({status:'erro',mensagem:e instanceof PortfolioError?e.message:'Não foi possível aplicar a solicitação.'})}
   }
 
   // Antes desta rodada, aprovar uma solicitação só mudava o status — nunca executava de fato a
