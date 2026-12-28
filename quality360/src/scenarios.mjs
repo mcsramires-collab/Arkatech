@@ -14,6 +14,14 @@ const RCV_CONFIG={
 };
 const api='/api/v1';
 const admin=api+'/admin';
+// Resolve exclusively the configured leader; never substitute an arbitrary broker.
+export function requireLeaderBroker(brokers,id){
+  const broker=Array.isArray(brokers)?brokers.find(b=>b.id===id):undefined;
+  need(broker,'QUALITY_BROKER_ID não localizado na base da API de teste. Informe o ID interno de uma corretora cadastrada.');
+  need(broker.partner_type!=='ASSESSORIA','QUALITY_BROKER_ID aponta para uma assessoria. Selecione uma corretora líder ou parceiro AMBOS.');
+  need(typeof broker.cnpj==='string'&&/^[A-Z0-9]{12}[0-9]{2}$/.test(broker.cnpj.replace(/[.\/\-\s]/g,'').toUpperCase()),'Corretora líder cadastrada sem CNPJ válido para seleção no portal. Corrija a ficha da corretora.');
+  return broker;
+}
 export function suite(c,runId,dir,step) {
   let account,actor,accountError,attempted=false,uiAccount,uiAttempted=false;
   const accounts=[];
@@ -25,6 +33,10 @@ export function suite(c,runId,dir,step) {
     check(d.usuario?.tipo==='SEGURADORA'&&d.usuario.insurer_id===c.insurerId&&d.access_token,'Credencial deve pertencer à seguradora de teste configurada');
     return actor=d.access_token;
   }
+  async function getLeaderBroker(token){
+    const d=await success(c,admin+'/brokers',{token});
+    return requireLeaderBroker(d.brokers,c.brokerId);
+  }
   async function setupAccount(second=false){
     need(c.emailTemplate?.includes('{id}')&&c.imapHost&&c.imapUser&&c.imapPassword&&c.mailFrom&&c.portal&&c.browser,'Configure alias único de e-mail, IMAP e navegador de homologação');
     const token=await loginInsurer();
@@ -33,10 +45,12 @@ export function suite(c,runId,dir,step) {
     acc.policies={};
     const since=Date.now();
     await guard(c);
+    await getLeaderBroker(token);
+    step('Corretora líder de homologação confirmada na API');
     const lookup=await success(c,admin+'/tenants/lookup?cnpj='+acc.cnpj,{token});
     check(lookup.encontrado===false,'CNPJ sintético já existente: execute nova rodada');
     const d=await action(admin+'/insurer-clients',policyBody(acc,'RCTRC'),token);
-    check(d.tenant?.ambiente==='teste'&&d.tenant.cnpj===acc.cnpj&&d.tenant.razao_social===acc.name&&d.policy?.tenant_id===d.tenant.id,'Cadastro retornado não corresponde ao cenário sintético de teste');
+    check(d.tenant?.ambiente==='teste'&&d.tenant.cnpj===acc.cnpj&&d.tenant.razao_social===acc.name&&d.policy?.tenant_id===d.tenant.id&&d.policy?.broker_id===c.brokerId&&d.policy?.insurer_id===c.insurerId,'Cadastro retornado não corresponde ao cenário sintético de teste');
     acc.id=d.tenant.id;acc.policies.RCTRC=d.policy.id;accounts.push(acc);
     check(d.convite?.enviado===true,'Cadastro criado, mas provedor não confirmou envio do convite');
     step('Cadastro sintético criado e convite enviado pelo sistema');
@@ -120,9 +134,7 @@ export function suite(c,runId,dir,step) {
     check(/^\S+@\S+\.\S+$/.test(a.email)&&!a.email.includes('{'),'Template de e-mail inválido');
     const lookup=await success(c,admin+'/tenants/lookup?cnpj='+a.cnpj,{token});
     check(lookup.encontrado===false,'CNPJ sintético já existente: execute nova rodada');
-    const d=await success(c,admin+'/brokers',{token});
-    const broker=d.brokers?.find(b=>b.id===c.brokerId);
-    need(broker?.cnpj&&broker.partner_type!=='ASSESSORIA','Corretora líder real de homologação não localizada');
+    const broker=await getLeaderBroker(token);
     const since=Date.now();
     let uiError;
     try{await ui('insurer-create',{anchor:anchor(baseline),fixture:{name:a.name,cnpj:a.cnpj,email:a.email},policy:x,brokerCnpj:broker.cnpj},'seguradora-cadastro');}catch(e){uiError=e;}
