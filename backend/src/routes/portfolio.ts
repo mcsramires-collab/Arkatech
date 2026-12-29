@@ -1,7 +1,7 @@
 import { Router, Response } from 'express';
 import { dbStore as db } from '../services/dbStore';
 import { backofficeAuthMiddleware, BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
-import { actorFor, has, requireAccess, issueCode, pairingUrl, decideLink, botEnabled, clients, csvReport, favorites, saveFavorite, removeFavorite, portfolioBrokers, PortfolioError, type PortfolioActor } from '../services/portfolioAccess';
+import { actorFor, has, requireAccess, issueLinkCode, pairingUrl, canManageTelegramLinks, telegramLinkAdminCount, decideLink, botEnabled, clients, csvReport, favorites, saveFavorite, removeFavorite, portfolioBrokers, PortfolioError, type PortfolioActor } from '../services/portfolioAccess';
 import { listDrafts, draftFor, publicDraft, readDocument, updateDraft, resolveManaged } from '../services/portfolioIntake';
 export const portfolioRouter=Router();
 function route(fn:(a:PortfolioActor,req:BackofficeAuthenticatedRequest,res:Response)=>unknown){
@@ -18,14 +18,14 @@ function route(fn:(a:PortfolioActor,req:BackofficeAuthenticatedRequest,res:Respo
 }
 portfolioRouter.use(backofficeAuthMiddleware);
 portfolioRouter.get('/overview',route((a,_req,res)=>{
-  const links=db.portfolioLinks.filter(l=>l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente&&(l.userId===a.user.id||has(a,'usuarios',true))).map(l=>({id:l.id,status:l.status,own:l.userId===a.user.id,name:db.tenantUsers.find(u=>u.id===l.userId)?.nome,phone:l.phone,updated:l.updated,expires:l.status==='CODE'?l.expires:undefined}));
-  return res.json({status:'sucesso',ambiente:a.tenant.ambiente,cnpj:a.tenant.cnpj,enabled:botEnabled(a),canManage:has(a,'usuarios',true),
+  const links=db.portfolioLinks.filter(l=>l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente&&(l.userId===a.user.id||canManageTelegramLinks(a))).map(l=>({id:l.id,status:l.status,own:l.userId===a.user.id,name:db.tenantUsers.find(u=>u.id===l.userId)?.nome,phone:l.phone,updated:l.updated,expires:l.status==='CODE'?l.expires:undefined,replaces:l.replaces}));
+  return res.json({status:'sucesso',ambiente:a.tenant.ambiente,cnpj:a.tenant.cnpj,enabled:botEnabled(a),canManage:canManageTelegramLinks(a),linkAdminCount:telegramLinkAdminCount(a),
     canReport:has(a,'relatorios'),canApprove:a.role==='SEGURADORA'&&has(a,'delegacao_corretora',true),links,clients:has(a,'relatorios')||has(a,'clientes')?clients(a):[],favorites:has(a,'relatorios')?favorites(a):[],
     drafts:listDrafts(a),leaders:a.role==='SEGURADORA'?portfolioBrokers(a,a.owner).filter(b=>b.partner!=='ASSESSORIA'):[]});
 }));
-portfolioRouter.post('/pair',route((a,_req,res)=>{const code=issueCode(a);return res.json({status:'sucesso',code,link_url:pairingUrl(code),expires_in:600});}));
+portfolioRouter.post('/pair',route((a,req,res)=>{const {code,link}=issueLinkCode(a,req.body?.relink_id);return res.json({status:'sucesso',code,link_id:link.id,link_url:pairingUrl(code),expires_in:600,expires_at:link.expires});}));
 portfolioRouter.post('/links/:id',route((a,req,res)=>{
-  const action=req.body?.action;if(!['approve','reject','revoke'].includes(action))return res.sendStatus(400);
+  const action=req.body?.action;if(!['approve','reject','revoke'].includes(action))return res.status(400).json({status:'erro',mensagem:'Ação de vínculo inválida.'});
   return res.json({status:'sucesso',link_status:decideLink(a,req.params.id,action)});
 }));
 portfolioRouter.get('/report',route((a,req,res)=>{
