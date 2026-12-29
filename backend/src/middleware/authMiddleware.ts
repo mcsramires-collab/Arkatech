@@ -47,7 +47,7 @@ export function authMiddleware(req: AuthenticatedRequest, res: Response, next: N
       const user = dbStore.tenantUsers.find(
         (item) => item.id === decoded.tenant_user_id && item.tenant_id === decoded.tenant_id
       );
-      if (!user || user.status !== 'ATIVO') {
+      if (!user || user.status !== 'ATIVO' || decoded.tenant_access_revision !== user.access_revision) {
         throw new Error('usuário do portal inexistente ou inativo');
       }
       if (decoded.portal_session_version !== undefined) {
