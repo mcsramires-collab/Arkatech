@@ -25,6 +25,8 @@ test('guard falha fechado, inclusive em respostas online não atestadas',async()
   await assert.rejects(guard({...c,targetEnabled:false},()=>{called++;}),Blocked);assert.equal(called,0);
   await assert.rejects(guard(c,async()=>Response.json({status:'ONLINE'})),Blocked);
   await assert.rejects(guard(c,async()=>Response.json({protocol:1,environment:'producao',isolated:true})),Blocked);
+  await assert.rejects(guard(c,async()=>Response.json({protocol:1,isolated:false,code:'NON_TEST_TRANSPORTERS'},{status:409})),/transportador fora de teste/);
+  await assert.rejects(guard(c,async()=>new Response('',{status:404})),/chave divergente/);
   await guard(c,async(url,opts)=>{assert.equal(url,c.api+'/quality360-target');assert.equal(opts.redirect,'error');assert.equal(opts.headers['x-quality360-target-key'],c.targetKey);return Response.json({protocol:1,environment:'teste',isolated:true});});
   assert.throws(()=>config({QUALITY_API_URL:'https://a.example/path'}));
 });
@@ -68,3 +70,4 @@ test('agenda 03:00 de São Paulo e gate sem falso PASS',()=>{
   assert.equal(resultStatus([{status:'PASS'},{status:'BLOCKED'}]),'BLOCKED');
   assert.equal(resultStatus([]),'INTERRUPTED');
 });
+
