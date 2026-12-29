@@ -156,6 +156,8 @@ router.post('/tenants', async (req: BackofficeAuthenticatedRequest, res) => {
     token_duration_max_hours
   } = req.body;
 
+  if(process.env.QUALITY360_HOMOLOGATION==='true'&&ambiente==='producao')return res.status(409).json({status:'erro',mensagem:'Esta instância é dedicada à homologação. Selecione teste.'});
+
   if (!cnpj || !razao_social) {
     return res.status(400).json({ status: 'erro', mensagem: 'CNPJ e Razão Social são obrigatórios.' });
   }
@@ -928,3 +930,4 @@ router.get('/simulador/historico', (req: BackofficeAuthenticatedRequest, res) =>
 });
 
 export default router;
+
