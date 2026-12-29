@@ -19,3 +19,12 @@
 ## Limites deliberados
 
 O bot solicita o próprio contato novamente após 15 minutos de sessão. O menu deixa claro como solicitar novas empresas. O formato do CNPJ aceita letras nos 12 primeiros caracteres e exige dois dígitos finais, preservando CNPJs fictícios de teste. A análise não consulta Receita Federal e não substitui cadastro/ativação. A fila de análise e decisão do laboratório é restrita a homologação. Em produção, CNPJ ausente ou ambíguo deve ser regularizado pela seguradora/corretora ou ADM; autorizações normais de produção continuam pelo Portal do Segurado. Falhas de notificação ficam pendentes e são tentadas novamente após intervalo; o aceite do Telegram não prova que o usuário leu o aviso. A base JSON deve estar em volume persistente.
+
+
+## Primeiro usuário e aprovação no portal de gestão
+
+- Primeiro cadastro de seguradora, corretora/assessoria ou transportadora: administrador da própria empresa. Para seguradora e corretora, o perfil RBAC é criado/reutilizado com edição de usuários; não se altera um perfil de analista compartilhado. A delegação da seguradora continua limitando ações da corretora.
+- Usuários adicionais recebem seu perfil individual e não são automaticamente administradores ao aceitar convite. Caso a empresa já possua usuários, um novo acesso deve ser criado pelo fluxo individual autorizado.
+- Empresas de gestão legadas em **teste**: saia do portal e entre novamente com o primeiro usuário histórico. Se ele for identificável, estiver ativo e não houver outro administrador designado, o backend regulariza e persiste o perfil. Não recrie o vínculo pendente. Em caso de datas ambíguas, conta inativa ou outro administrador existente, solicite revisão do cadastro; não há elevação automática em produção para contas legadas.
+- Acesse Telegram → acessos e aprovações. O pedido pendente existente deve apresentar **Aprovar** e **Recusar**. Ao aprovar, o bot tem uma notificação enfileirada. A autorização não se estende a outra empresa.
+- Contingência de homologação: Laboratório → Aprovar números → Seguradoras e corretoras. ADM interno pode aprovar/recusar o pedido da empresa específica, com auditoria da decisão, sem mudar o perfil do solicitante. A fila não exibe vínculos de produção.
