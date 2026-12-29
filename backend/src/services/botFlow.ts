@@ -2,23 +2,28 @@ import { resolveRcvInput } from './rcvInputService';
 import { randomUUID, randomBytes } from 'crypto';
 import { calendar, timeGrid, today, brDay, formatCnpj, monthLabel, type ActionRow } from './telegramPresentation';
 import { dbStore as db } from './dbStore';
-import { telegramEnvironment, telegramTenantEligible } from './channelAccess';
+import { telegramEnvironment, telegramTenantEligible, matchesTelegramCompany } from './channelAccess';
 import { normalizePhone } from './whatsappMessageService';
 import { sameCnpj, normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
 import { XMLParserService } from './xmlParser';
 import { ConnectorFiscalService } from './connectorFiscalService';
 import { AverbacaoService } from './averbacao';
 import { DocumentIngestionService } from './ingestion/documentIngestion';
+import { fiscalKey, validateFiscalContent, maxDocuments, type TelegramDocument, type TelegramDocuments } from './telegramDocuments';
 import type { Averbacao, Tenant } from '../types';
 
 type SearchStep={kind:'search';ids:string[];view?:'filters'|'input'|'calendar'|'hours'|'minutes'|'results';mode?:'doc'|'protocol'|'avb';month?:string;day?:string;hour?:string;results?:string[]};
-type Step = {kind:'cnpj'} | {kind:'confirm';id:string;cnpj:string} | {kind:'analysis';cnpj:string} | {kind:'scope';ids:string[];page?:number} |
+type BatchItem=TelegramDocument & {ids:string[]};
+type BatchStep={kind:'batch';items:BatchItem[];issues:string[];review?:boolean};
+type ManualStep={kind:'manual';field:'key'|'value'|'emission';data?:ReturnType<typeof fiscalKey>&{valorCarga?:number}};
+type Step = {kind:'cnpj'} | {kind:'link-choice';cnpj:string;ids:string[];page?:number} | BatchStep | ManualStep | {kind:'confirm';id:string;cnpj:string} | {kind:'analysis';cnpj:string} | {kind:'scope';ids:string[];page?:number} |
   SearchStep | {kind:'choose';ids:string[];xml:string;ref:string;selected?:string[];page?:number};
 type Session={expires:number;phone:string;step?:Step;attempts:number;ui?:{nonce:string;actions:string[]}};
 const sessions=new Map<number,Session>();
 export function expireSessions(){
   for(const [id,s] of sessions) if(s.expires<=Date.now()) sessions.delete(id);
 }
+const cash=(v:number|undefined)=>Number.isFinite(v)?Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'—';
 const date=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const when=(x:Averbacao)=>date.format(new Date(x.timestamp)).replace(',','');
 const company=(t:Tenant)=>t.razao_social+' • '+formatCnpj(t.cnpj)+' • '+t.ambiente;
@@ -34,7 +39,7 @@ function receipt(t:Tenant,x:Averbacao){
   return [statusLabel[x.status]||x.status,simulated?'🧪 SIMULAÇÃO — Não comprova cobertura real':'',companyCard(t),
     'Documento: '+(x.tipo_documento||'Fiscal')+' '+(x.numero_documento||'—')+(x.serie_documento?' • Série '+x.serie_documento:''),
     p?'Ramo: '+p.ramo+'\nApólice: '+p.numero_apolice:'',
-    'Protocolo: '+(x.protocolo_interno_averbacao||'—'),'Averbação: '+(x.numero_averbacao||'—'),
+    'Valor da carga: '+cash(x.valor_carga),'IS considerada: '+cash(x.valor_considerado_averbacao),'Protocolo: '+(x.protocolo_interno_averbacao||'—'),'Averbação: '+(x.numero_averbacao||'—'),
     'Data/hora: '+when(x)+' (São Paulo)',x.codigo_resposta?'Código: '+x.codigo_resposta:'',
     x.status!=='SUCESSO'&&x.mensagem_resposta?'Motivo: '+x.mensagem_resposta.slice(0,400):''].filter(Boolean).join('\n');
 }
@@ -49,17 +54,18 @@ function authorized(chat:number,phone:string){
 }
 function destinations(tenants:Tenant[],xml:string){
   const doc=XMLParserService.parse(xml);
+  const exactEmissionTime=typeof doc.dataEmissao==='string'&&/T\d{2}:\d{2}/.test(doc.dataEmissao);
   return tenants.map(t=>{
     const policies=ConnectorFiscalService.resolveAutomaticPolicies(t.id,doc.tipoDocumento,doc.dataEmissao,resolveRcvInput(doc)).filter(p=>{
       const policy=db.policies.find(v=>v.id===p.id && v.tenant_id===t.id);
-      if(!policy)return false;
+      if(!policy||policy.ramo==='RCV'&&xml.trimStart().startsWith('{')&&!exactEmissionTime)return false;
       const m=AverbacaoService.matchOwner(t,policy,doc);
       return m.isEmitente||m.matchedByFuncao||m.matchedByBypass;
     });
     return {t,policies};
   }).filter(d=>d.policies.length);
 }
-function submit(chat:number,phone:string,xml:string,ref:string,ids:string[]){
+function submit(chat:number,phone:string,xml:string,ref:string,ids:string[],filename='documento.xml',compact=false){
   const options=destinations(authorized(chat,phone),xml);
   const results=ids.map(id=>{
     const dest=options.find(d=>d.t.id===id);
@@ -69,9 +75,10 @@ function submit(chat:number,phone:string,xml:string,ref:string,ids:string[]){
     try{
       const [r]=DocumentIngestionService.processXmlBatch({tenant_id:id,source:'TELEGRAM',
         app_base_url:process.env.PUBLIC_API_URL||'http://localhost:3000',
-        files:[{filename:'documento.xml',xml_content:xml,external_id:'telegram:'+ref+':'+person.id}],policies});
+        files:[{filename,xml_content:xml,external_id:'telegram:'+ref+':'+person.id}],policies});
       const lines=r.tentativas.map(a=>{
         const record=db.averbacoes.find(v=>v.id===a.averbacao_id && v.tenant_id===id && v.ambiente===t.ambiente);
+        if(compact)return t.razao_social+' • '+a.ramo+' • '+(record?.status||a.status)+(record?' • IS considerada '+cash(record.valor_considerado_averbacao)+' • Protocolo '+(record.protocolo_interno_averbacao||'—')+' • Averbação '+(record.numero_averbacao||'—'):' • '+a.codigo);
         return record?receipt(t,record):companyCard(t)+'\nRamo: '+a.ramo+'\nStatus: '+a.status+'\nCódigo: '+a.codigo;
       });
       return '📋 Retorno do envio\nEnviado por: '+person.name+'\n\n'+(r.duplicate?'⚠️ Documento duplicado — nenhuma nova averbação.\n'+companyCard(t)+'\nConsulte o registro original.':lines.join('\n\n')||company(t)+' • sem confirmação.');
@@ -79,7 +86,7 @@ function submit(chat:number,phone:string,xml:string,ref:string,ids:string[]){
   });
   return results.join('\n\n');
 }
-export const menu='📋 Menu principal\nEnvie um XML ou escolha uma opção abaixo.';
+export const menu='📋 Menu principal\nEnvie XML, ZIP, PDF, TXT ou escolha uma opção abaixo.';
 const finish=(message:string)=>message+'\n\n'+menu;
 const ask='🏢 Vincular empresa\nInforme o CNPJ da transportadora (14 caracteres, com ou sem pontuação).';
 const search='🔎 Como deseja consultar?\nEscolha um filtro abaixo ou digite o nº do documento, protocolo, número de averbação ou DD/MM/AAAA [HH:mm] (São Paulo).';
@@ -110,11 +117,30 @@ function inputCommand(value:string){
   const key=value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   const labels:Record<string,string>={
     'vincular outro cnpj':'/empresa','solicitar outro cnpj':'/empresa','solicitar vinculo':'/empresa',
-    'meus cnpjs':'/empresas','consultar averbacao':'/consultar','enviar xml':'/enviar','cancelar':'/cancelar'
+    'meus cnpjs':'/empresas','consultar averbacao':'/consultar','enviar xml':'/enviar','enviar documentos':'/enviar','enviar lote':'/lote','averbacao manual':'/manual','cancelar':'/cancelar'
   };
   return Object.prototype.hasOwnProperty.call(labels,key)?labels[key]:value;
 }
-export interface BotInput {chat:number;name:string;text?:string;phone?:string;xml?:string;ref:string;action?:string}
+function batchText(b:BatchStep,ts:Tenant[]){
+  const rows=b.items.map((d,i)=>{
+    const doc=XMLParserService.parse(d.content);
+    const names=d.ids.map(id=>ts.find(t=>t.id===id)?.razao_social||'indisponível');
+    return (i+1)+'. '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+cash(doc.valorCarga)+' • '+(names.length?names.join(' / '):'sem destino compatível');
+  });
+  return '📦 Ficha de envio • '+b.items.length+' documento(s)\n'+rows.join('\n')+
+    (b.issues.length?'\n\n⚠️ Arquivos não incluídos:\n'+b.issues.slice(0,8).join('\n')+(b.issues.length>8?'\n… e mais '+(b.issues.length-8):''):'')+
+    '\n\nAnexe mais arquivos ou confirme. Documentos com múltiplas empresas só seguem para todas se você confirmar essa opção.';
+}
+function addBatch(b:BatchStep,incoming:TelegramDocuments,ts:Tenant[]){
+  b.issues.push(...incoming.issues);b.issues=b.issues.slice(0,50);
+  for(const d of incoming.items){
+    if(b.items.length>=maxDocuments||b.items.reduce((n,x)=>n+Buffer.byteLength(x.content),0)+Buffer.byteLength(d.content)>10*1024*1024){b.issues.push('Limite de 25 documentos ou 10 MiB de conteúdo. Envie o restante em outro lote.');break}
+    const otherBytes=[...sessions.values()].reduce((n,s)=>n+(s.step?.kind==='batch'?s.step.items.reduce((a,x)=>a+Buffer.byteLength(x.content),0):0),0);
+    if(otherBytes+Buffer.byteLength(d.content)>40*1024*1024){b.issues.push('Fila temporária cheia. Confirme ou cancele e tente novamente.');break}
+    try{validateFiscalContent(d.content);b.items.push({...d,ids:destinations(ts,d.content).map(x=>x.t.id)})}catch{b.issues.push(d.filename+': documento inválido.')}
+  }
+}
+export interface BotInput {chat:number;name:string;text?:string;phone?:string;xml?:string;documents?:TelegramDocuments;ref:string;action?:string}
 export function handle(input:BotInput):string{
   expireSessions();
   const {chat,ref,xml}=input;
@@ -134,7 +160,7 @@ export function handle(input:BotInput):string{
   const ts=authorized(chat,phone);
   const name=(input.name||'Usuário Telegram').slice(0,80);
   if(text==='/cancelar'){s.step=undefined;return finish('Operação cancelada.')}
-  if(text==='/menu'&&step?.kind!=='choose'){s.step=undefined;return menu}
+  if(text==='/menu'&&step?.kind!=='choose'&&step?.kind!=='batch'){s.step=undefined;return menu}
   if(input.phone || text==='/start'){
     s.step=undefined;
     if(!ts.length && !ownContacts(chat,phone).length && !ownAnalyses(chat,phone).length){
@@ -142,14 +168,65 @@ export function handle(input:BotInput):string{
     }
     return finish(overview(chat,phone));
   }
-  if(step?.kind==='choose' && (xml || text.startsWith('/'))){
+  if(step?.kind==='choose' && (xml || input.documents || text.startsWith('/'))){
     return 'Há um XML aguardando escolha. Escolha as empresas ou use /cancelar antes de iniciar outra operação.';
+  }
+  if(step?.kind==='batch'){
+    if(input.documents||xml){
+      if(!ts.length){s.step=undefined;return finish('Vínculo indisponível. Solicite acesso em /empresa.')}
+      const incoming=input.documents||{items:[{filename:'documento.xml',content:xml!,ref}],issues:[]};
+      addBatch(step,incoming,ts);return batchText(step,ts);
+    }
+    if(input.action==='batch:unique'||input.action==='batch:all'||input.action?.startsWith('batch:company:')){
+      const companyIds=[...new Set(step.items.flatMap(d=>d.ids))];
+      const chosen=input.action.startsWith('batch:company:')?companyIds[Number(input.action.slice(14))]:undefined;
+      if(input.action.startsWith('batch:company:')&&!chosen)return batchText(step,ts);
+      s.step=undefined;
+      let skipped=0;const results:string[]=[];
+      for(const d of step.items){
+        const ids=chosen?d.ids.filter(id=>id===chosen):d.ids;
+        if(!ids.length||(ids.length>1&&input.action==='batch:unique')){skipped++;results.push('⏭ '+d.filename+' — '+(ids.length?'destino ambíguo':'sem destino selecionado compatível'));continue}
+        try{const doc=XMLParserService.parse(d.content);results.push('📄 '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+d.filename+'\n'+submit(chat,phone,d.content,d.ref,ids,d.filename,true))}catch{results.push('⚠ '+d.filename+' — processamento inconclusivo; consulte antes de reenviar.')}
+      }
+      return finish('📦 Lote concluído • '+step.items.length+' documentos • '+skipped+' não enviados\n'+results.join('\n\n'));
+    }
+    return batchText(step,ts);
+  }
+  if(input.documents){
+    if(!ts.length)return finish('Solicite acesso em /empresa.');
+    const b:BatchStep={kind:'batch',items:[],issues:[]};s.step=b;addBatch(b,input.documents,ts);return batchText(b,ts);
+  }
+  if(text==='/lote'){
+    if(!ts.length)return finish('Solicite acesso em /empresa.');
+    s.step={kind:'batch',items:[],issues:[]};
+    return '📦 Envio em lote\nAnexe até 25 documentos (XML, PDF textual, TXT, CSV ou um ZIP). Você pode enviar vários arquivos separadamente. Depois confirme a ficha.';
+  }
+  if(text==='/manual'){
+    if(!ts.length)return finish('Solicite acesso em /empresa.');
+    s.step={kind:'manual',field:'key'};
+    return '📝 Averbação manual • 1/3\nInforme a chave de acesso fiscal (44 posições). Identificarei tipo, emitente, série e número.';
+  }
+  if(step?.kind==='manual'&&!text.startsWith('/')){
+    try{
+      if(step.field==='key'){step.data=fiscalKey(text);step.field='value';return '📝 Averbação manual • 2/3\n'+step.data.tipoDocumento+' '+step.data.numeroDocumento+' • '+formatCnpj(step.data.cnpjEmitente)+'\nInforme o valor da carga em reais (ex.: 1500,00).'}
+      if(step.field==='value'){
+        if(!/^\d{1,12}(?:[.,]\d{1,2})?$/.test(text))throw Error('Informe um valor sem separador de milhar, com até duas casas decimais.');
+        const value=Number(text.replace(',','.'));if(!(value>0))throw Error('Valor deve ser maior que zero.');
+        step.data!.valorCarga=value;step.field='emission';return '📝 Averbação manual • 3/3\nInforme a emissão real: DD/MM/AAAA HH:mm (horário de São Paulo).';
+      }
+      const m=/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})$/.exec(text);
+      if(!m||Number(m[4])>23||Number(m[5])>59)throw Error('Informe data e hora válidas.');
+      const day=m[3]+'-'+m[2]+'-'+m[1],stamp=day+'T'+m[4]+':'+m[5]+':00-03:00';
+      if(!Number.isFinite(Date.parse(stamp))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day)throw Error('Data inválida.');
+      const content=JSON.stringify({...step.data,dataEmissao:stamp});validateFiscalContent(content);
+      const b:BatchStep={kind:'batch',items:[],issues:[]};s.step=b;addBatch(b,{items:[{filename:'ficha-manual.json',content,ref}],issues:[]},ts);return batchText(b,ts)+'\nA ficha não substitui o XML autorizado; regras que exigirem dados adicionais poderão recusar.';
+    }catch(e){return e instanceof Error?e.message:'Dados inválidos.'}
   }
   if(text==='/empresa'){s.step={kind:'cnpj'};return ask}
   if(text==='/empresas'){s.step=undefined;return finish(overview(chat,phone))}
   if(text==='/enviar'){
     s.step=undefined;
-    return finish(ts.length?'Envie o arquivo XML. Vou identificar as empresas autorizadas e apólices compatíveis.':'Solicite um vínculo em /empresa e aguarde a aprovação.');
+    return finish(ts.length?'Anexe XML, PDF textual, TXT, CSV ou ZIP. Para vários arquivos, use 📦 Enviar lote. Para digitar, use 📝 Averbação manual.':'Solicite um vínculo em /empresa e aguarde a aprovação.');
   }
   if(xml){
     s.step=undefined;
@@ -176,19 +253,31 @@ export function handle(input:BotInput):string{
     const cnpj=normalizeCnpj(text);
     const existing=ownAnalyses(chat,phone).find(r=>r.cnpj===cnpj&&r.status==='PENDENTE');
     if(existing){s.step=undefined;return finish('Já existe pedido de análise pendente para '+cnpj+'. Aguarde o ADM.')}
-    const matches=db.tenants.filter(t=>telegramTenantEligible(t)&&sameCnpj(t.cnpj,cnpj));
-    if(!matches.length&&db.tenants.some(t=>t.ambiente===telegramEnvironment()&&t.status==='ATIVO'&&['SEGURADORA','CORRETORA'].includes(t.role)&&sameCnpj(t.cnpj,cnpj))){s.step=undefined;return finish('Conta de gestão: utilize /gestao e o código de vínculo gerado no portal.')}
-    if(matches.length!==1){
-      if(telegramEnvironment()!=='teste'){
-        s.step=undefined;
-        return finish('Cadastro indisponível ou ambíguo. Solicite a regularização pela seguradora/corretora ou ADM.');
-      }
+    const registered=db.tenants.filter(t=>t.ambiente===telegramEnvironment()&&t.role==='TRANSPORTADOR'&&matchesTelegramCompany(t,cnpj));
+    const matches=registered.filter(t=>telegramTenantEligible(t));
+    if(!registered.length&&db.tenants.some(t=>t.ambiente===telegramEnvironment()&&t.status==='ATIVO'&&['SEGURADORA','CORRETORA'].includes(t.role)&&sameCnpj(t.cnpj,cnpj))){s.step=undefined;return finish('Conta de gestão: utilize /gestao e o código de vínculo gerado no portal.')}
+    if(matches.length>1){
+      // Do not grant anything here. User chooses exact tenant and its admin decides.
+      s.step={kind:'link-choice',cnpj,ids:matches.map(t=>t.id)};
+      return '🏢 Mais de um cadastro corresponde ao CNPJ neste ambiente. Selecione o cadastro correto para solicitar aprovação. Nenhum vínculo foi concedido.\n'+list(matches);
+    }
+    if(!matches.length){
+      const why=registered.length?'Cadastro encontrado neste ambiente, mas indisponível para Telegram (ativação, situação ou canal bloqueado).':'Cadastro não localizado neste ambiente do Telegram.';
+      if(telegramEnvironment()!=='teste'){s.step=undefined;return finish(why+' Solicite regularização ao ADM.')}
       s.step={kind:'analysis',cnpj};
-      return '⚠️ Cadastro não localizado ou ambíguo\nCNPJ: '+formatCnpj(cnpj)+'\nDeseja solicitar análise ao ADM? Sim ou Não';
+      return '⚠️ '+why+'\nCNPJ: '+formatCnpj(cnpj)+'\nDeseja solicitar análise ao ADM? Sim ou Não';
     }
     const t=matches[0];
     if(ts.includes(t)){s.step=undefined;return finish('✅ Você já está autorizado.\n'+companyCard(t))}
     s.step={kind:'confirm',id:t.id,cnpj};return '🏢 Cadastro localizado\n'+companyCard(t)+'\n\nConfirma o vínculo? Sim ou Não';
+  }
+  if(step?.kind==='link-choice'){
+    if(input.action?.startsWith('ui:page:')){step.page=Number(input.action.slice(8));return 'Selecione o cadastro correto.'}
+    const ids=selection(text,step.ids,false);if(ids.length!==1)return 'Selecione somente um cadastro.';
+    const t=db.tenants.find(t=>t.id===ids[0]&&telegramTenantEligible(t)&&matchesTelegramCompany(t,step.cnpj));
+    if(!t){s.step=undefined;return finish('Cadastro indisponível. Solicite novamente em /empresa.')}
+    if(ts.includes(t)){s.step=undefined;return finish('✅ Você já está autorizado.\n'+companyCard(t))}
+    s.step={kind:'confirm',id:t.id,cnpj:step.cnpj};return '🏢 Cadastro localizado\n'+companyCard(t)+'\nConfirma o vínculo? Sim ou Não';
   }
   if(step?.kind==='analysis'){
     if(no(text)){s.step={kind:'cnpj'};return ask}
@@ -206,7 +295,7 @@ export function handle(input:BotInput):string{
     if(no(text)){s.step={kind:'cnpj'};return ask}
     if(!yes(text))return 'Responda Sim ou Não.';
     s.step=undefined;
-    const t=db.tenants.find(t=>t.id===step.id&&telegramTenantEligible(t)&&sameCnpj(t.cnpj,step.cnpj));
+    const t=db.tenants.find(t=>t.id===step.id&&telegramTenantEligible(t)&&matchesTelegramCompany(t,step.cnpj));
     if(!t)return finish('Cadastro indisponível. Solicite novamente em /empresa.');
     if(ts.includes(t))return finish(company(t)+' • Você já está autorizado.');
     const old=db.botContacts.find(c=>c.tenant===t.id&&c.phone===phone&&['PENDENTE','ATIVO'].includes(c.status));
@@ -315,12 +404,35 @@ function choiceText(step:Extract<Step,{kind:'choose'}>,ts:Tenant[]){
       return (step.selected?.includes(id)?'☑️ ':'◻️ ')+(page*8+i+1)+'. '+(d?company(d.t)+' • '+d.policies.map(p=>p.ramo+' / apólice '+p.numero_apolice).join(', ')+(options.some(x=>x.t.id!==id&&sameCnpj(x.t.cnpj,d.t.cnpj))?' • cadastro '+id:''):'Destino indisponível');
     }).join('\n')+'\n\nSelecionados: '+(step.selected?.length||0)+' de '+step.ids.length;
 }
-const mainRows:ActionRow[]=[[['📄 Enviar XML','/enviar'],['🔎 Consultar averbação','/consultar']],
+const mainRows:ActionRow[]=[[['📄 Enviar documentos','/enviar'],['🔎 Consultar averbação','/consultar']],
+  [['📦 Enviar lote','/lote'],['📝 Averbação manual','/manual']],
   [['🏢 Meus CNPJs','/empresas'],['➕ Vincular outro CNPJ','/empresa']],[['🏢 Gestão de carteira','/gestao']]];
 const cancelRows:ActionRow[]=[[['✖ Cancelar','/cancelar']]];
 const backRows:ActionRow[]=[[['↩ Outra consulta','ui:filters'],['🏠 Menu','/menu']]];
 function rowsFor(chat:number,s:Session):ActionRow[]{
   const step=s.step,ts=authorized(chat,s.phone);
+  if(step?.kind==='batch'){
+    const rows:ActionRow[]=[];
+    if(step.items.some(d=>d.ids.length===1))rows.push([['✅ Enviar destinos únicos','batch:unique']]);
+    if(step.items.some(d=>d.ids.length>1)){
+      rows.push([['✅ Enviar a todos os destinos compatíveis','batch:all']]);
+      [...new Set(step.items.flatMap(d=>d.ids))].slice(0,12).forEach((id,i)=>{
+        const t=ts.find(t=>t.id===id);
+        if(t)rows.push([[('Enviar para '+t.razao_social+' ('+step.items.filter(d=>d.ids.includes(id)).length+' docs)').slice(0,64),'batch:company:'+i]]);
+      });
+    }
+    return [...rows,...cancelRows];
+  }
+  if(step?.kind==='manual')return cancelRows;
+  if(step?.kind==='link-choice'){
+    const page=step.page||0;
+    const rows:ActionRow[]=step.ids.slice(page*8,page*8+8).flatMap((id,i)=>{
+      const t=db.tenants.find(t=>t.id===id&&telegramTenantEligible(t)&&matchesTelegramCompany(t,step.cnpj));
+      return t?[[[(page*8+i+1)+'. '+t.razao_social.slice(0,28)+' • '+id.slice(-8),String(page*8+i+1)]] as ActionRow]:[];
+    });
+    const pages:ActionRow=[];if(page>0)pages.push(['‹ Anterior','ui:page:'+(page-1)]);if((page+1)*8<step.ids.length)pages.push(['Próxima ›','ui:page:'+(page+1)]);if(pages.length)rows.push(pages);
+    return [...rows,...cancelRows];
+  }
   if(step?.kind==='confirm'||step?.kind==='analysis')return [[['✅ Sim, confirmar','Sim'],['Não, corrigir','Não']],...cancelRows];
   if(step?.kind==='cnpj')return cancelRows;
   if(step?.kind==='scope'||step?.kind==='choose'){
