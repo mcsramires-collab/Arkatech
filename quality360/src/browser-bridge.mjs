@@ -16,6 +16,10 @@ export const browserErrors={
   activation_login: [Failure,'Ativação: ficha enviada e tela de login aberta, mas login do segurado não confirmado'],
   login: [Failure,'Tela de login não respondeu HTTP 2xx'],
   insurer_import_entry: [Failure,'Wizard: entrada manual do cadastro não localizada (Continuar sem documento)'],
+  insurer_import_transition: [Failure,'Wizard: botão manual acionado, mas a tela Identificação do segurado não abriu'],
+  insurer_cnpj_missing: [Failure,'Wizard: campo principal CNPJ/CPF ausente, duplicado ou não editável na etapa Identificação'],
+  insurer_cnpj_value: [Failure,'Wizard: o campo principal não reteve o CNPJ sintético após máscara e renderização'],
+  insurer_cnpj_blocked: [Failure,'Wizard: o CNPJ foi preenchido, mas a validação do portal manteve Continuar bloqueado'],
   insurer_cnpj_input: [Failure,'Wizard: campo CNPJ do segurado não localizado ou não reteve o valor informado'],
   insurer_cnpj_next: [Failure,'Wizard: CNPJ preenchido, mas a etapa Dados da empresa não abriu'],
   insurer_identification: [Failure,'Wizard: identificação do segurado não concluída'],
@@ -72,4 +76,5 @@ export class BrowserBridge {
   }
 }
 export const bridge=new BrowserBridge();
+
 

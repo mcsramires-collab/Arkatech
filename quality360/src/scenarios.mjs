@@ -136,6 +136,7 @@ export function suite(c,runId,dir,step) {
     check(lookup.encontrado===false,'CNPJ sintético já existente: execute nova rodada');
     const broker=await getLeaderBroker(token);
     const since=Date.now();
+    step('Cadastro âncora validado; iniciando novo cadastro pelo wizard da seguradora. Evidência anterior corresponde ao Cargo Portal da âncora.');
     let uiError;
     try{await ui('insurer-create',{anchor:anchor(baseline),fixture:{name:a.name,cnpj:a.cnpj,email:a.email},policy:x,brokerCnpj:broker.cnpj},'seguradora-cadastro');}catch(e){uiError=e;}
     const list=await success(c,admin+'/tenants',{token});
@@ -245,3 +246,4 @@ export function suite(c,runId,dir,step) {
   };
   return {handlers,accounts};
 }
+
