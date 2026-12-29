@@ -27,3 +27,14 @@ test('DANFE/DACTE textual requer chave, valor explícito e emissão; não invent
   expect(()=>danfeText(text.replace('DATA DE EMISSÃO','OUTRO'))).toThrow();
   expect(()=>fiscalKey('123')).toThrow();
 });
+
+
+import {ocrFiscalContent} from './telegramDocuments';
+test('OCR não aceita chave inferida com dígito inválido ou data impossível',()=>{
+  const base=key.slice(0,43);let sum=0,w=2;for(let i=42;i>=0;i--){sum+=Number(base[i])*w;w=w===9?2:w+1}
+  const dv=11-sum%11,k=base+(dv>=10?0:dv);
+  const s='DACTE\nCHAVE DE ACESSO '+k+'\nVALOR TOTAL DA CARGA 1.500,00\nDATA DE EMISSÃO 28/12/2026';
+  expect(JSON.parse(ocrFiscalContent(s)).chaveDocumento).toBe(k);
+  expect(()=>ocrFiscalContent(s.replace(k,base+((Number(k[43])+1)%10)))).toThrow();
+  expect(()=>ocrFiscalContent(s.replace('28/12/2026','31/02/2026'))).toThrow();
+});
