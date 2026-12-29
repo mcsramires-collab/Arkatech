@@ -46,6 +46,20 @@ export class ApiClient {
     });
   }
 
+  // Gestão de acessos individuais: todas as chamadas exigem sessão pessoal do ADM.
+  static accountCompanies(token:string) {
+    return this.request('/api/v1/admin/account-users',{headers:{Authorization:'Bearer '+token}});
+  }
+  static accountUsers(token:string,tenantId:string) {
+    return this.request('/api/v1/admin/account-users/'+encodeURIComponent(tenantId),{headers:{Authorization:'Bearer '+token}});
+  }
+  static createAccountUser(token:string,tenantId:string,body:object) {
+    return this.request('/api/v1/admin/account-users/'+encodeURIComponent(tenantId),{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)});
+  }
+  static updateAccountUser(token:string,tenantId:string,userId:string,body:object) {
+    return this.request('/api/v1/admin/account-users/'+encodeURIComponent(tenantId)+'/'+encodeURIComponent(userId),{method:'PUT',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)});
+  }
+
   // Dashboard & Stats
   static getDashboardStats() {
     return this.request('/api/v1/admin/dashboard-stats');
