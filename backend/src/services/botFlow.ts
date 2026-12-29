@@ -525,16 +525,16 @@ export function buttonsFor(chat:number){
   expireSessions();
   const s=sessions.get(chat);if(!s)return undefined;
   const nonce=randomBytes(12).toString('hex'),actions:string[]=[];
+  const web=!s.step&&authorized(chat,s.phone).length>0;
   const rows=rowsFor(chat,s).map(row=>row.map(([text,action])=>{
+    const url=web&&(action==='/manual'||action==='/consultar')?miniAppUrl(action==='/manual'?'manual':'query'):undefined;
+    if(url)return {text,web_app:{url}};
     const style=action==='Sim'||action==='ui:submit'||text.startsWith('☑️')?'success':
       action==='/cancelar'?'danger':['/consultar','/enviar','ui:date','ui:recent'].includes(action)?'primary':undefined;
     return {text,callback_data:nonce+':'+(actions.push(action)-1),...(style?{style}:{})};
   }));
   s.ui={nonce,actions};
-  const url=miniAppUrl();
-  // A Web App button is available in a private conversation only, on a verified live link.
-  const webRows=url&&!s.step&&authorized(chat,s.phone).length?[[{text:'📋 Abrir ficha e consulta',web_app:{url}}],...rows]:rows;
-  return {inline_keyboard:webRows};
+  return {inline_keyboard:rows};
 }
 export function takeButton(chat:number,data:string){
   expireSessions();
@@ -544,5 +544,6 @@ export function takeButton(chat:number,data:string){
   if(action&&action!=='noop')delete s.ui;
   return action;
 }
+
 
 
