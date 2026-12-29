@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
 import { aplicarAcaoDelegada } from './delegatedActions';
 import type {AddressInfo} from 'net';
-import { actorFor, issueCode, consumeCode, decideLink, actorForLink, csvReport, saveFavorite, favorites, monitorSummary, deliverPortfolioNotifications, localDay } from './portfolioAccess';
+import { actorFor, issueCode, issueLinkCode, consumeCode, decideLink, actorForLink, canManageTelegramLinks, telegramLinkAdminCount, has, csvReport, saveFavorite, favorites, monitorSummary, deliverPortfolioNotifications, localDay } from './portfolioAccess';
 import { beginDraft, updateDraft, submitDraft, resolveManaged, publicDraft, analyzeDraft, readDocument, missingFields, resendDraftInvite, canResendDraftInvite } from './portfolioIntake';
 import { handlePortfolio, portfolioMarkup, portfolioCallback } from './portfolioBot';
 import type { Tenant, TenantUser, RbacProfile, Policy, Averbacao, Insurer, Broker } from '../types';
@@ -392,4 +392,64 @@ test('Mini App de gestão abre PDF revisável, impede troca de vínculo e ediç�
     expect(done.status).toBe('APROVADO');expect(db.policies.filter(p=>p.numero_apolice==='MINI-1')).toHaveLength(1);
     decideLink(b,bl.id,'revoke');expect(()=>openPortfolioMiniApp(473,params)).toThrow();
   })}finally{process.env=saved}
+});
+
+test('Administrador explícito da conta aprova vínculos sem elevar outros módulos RBAC; operador não se autoaprova',async()=>{
+ await db.runTestLabEphemeral(async()=>{
+  const {b,i}=setup();b.profile.permissions={...b.profile.permissions,usuarios:'sem_acesso'};
+  expect(canManageTelegramLinks(b)).toBe(false);expect(telegramLinkAdminCount(b)).toBe(0);
+  const code=issueCode(b),l=consumeCode(code,b.tenant.cnpj,19301,'5511999998888');
+  expect(()=>decideLink(b,l.id,'approve')).toThrow('Apenas o administrador');expect(l.status).toBe('PENDENTE');
+  expect(()=>decideLink(i,l.id,'approve')).toThrow('não encontrado');
+  // Existing account administrator marked by activation, but assigned an old analyst profile.
+  b.user.is_admin_da_conta=true;expect(canManageTelegramLinks(b)).toBe(true);expect(has(b,'usuarios',true)).toBe(false);expect(telegramLinkAdminCount(b)).toBe(1);
+  expect(decideLink(b,l.id,'approve')).toBe('ATIVO');expect(l.by).toBe(b.user.id);expect(l.notify).toBe(true);expect(actorForLink(19301,l.id).user.id).toBe(b.user.id);
+  expect(decideLink(b,l.id,'approve')).toBe('ATIVO');
+  const delivered:string[]=[];await deliverPortfolioNotifications(async(_chat,text)=>{delivered.push(text)});expect(delivered.join('\n')).toContain('Acesso autorizado');expect(l.notify).toBe(false);
+  // A different legitimate administrator (RBAC) can approve; ordinary operator can revoke only its own.
+  db.tenantUsers.push({id:'manager',tenant_id:'br',rbac_profile_id:'bp',status:'ATIVO'} as TenantUser);
+  const op=actorFor('manager','br');expect(canManageTelegramLinks(op)).toBe(false);expect(()=>decideLink(op,l.id,'revoke')).toThrow();
+  expect(decideLink(b,l.id,'revoke')).toBe('REVOGADO');expect(()=>actorForLink(19301,l.id)).toThrow();
+ })
+});
+test('Revogação preserva histórico; novo código é de uso único e não reautoriza automaticamente',async()=>{
+ await db.runTestLabEphemeral(()=>{
+  const {b,i,bind}=setup(),old=bind(b,19302);decideLink(b,old.id,'revoke');
+  expect(()=>issueLinkCode(i,old.id)).toThrow('não encontrado');
+  const first=issueLinkCode(b,old.id),fresh=issueLinkCode(b,old.id);
+  expect(fresh.link.replaces).toBe(old.id);expect(fresh.link.id).not.toBe(old.id);expect(old.status).toBe('REVOGADO');
+  expect(()=>consumeCode(first.code,undefined,19302,'5511999998888')).toThrow('expirado');
+  const next=consumeCode(fresh.code,undefined,19302,'5511999998888');expect(next.status).toBe('PENDENTE');expect(()=>actorForLink(19302,next.id)).toThrow();
+  expect(()=>issueLinkCode(b,old.id)).toThrow('Já existe vínculo');
+  expect(()=>consumeCode(fresh.code,undefined,19302,'5511999998888')).toThrow();
+  decideLink(b,next.id,'approve');expect(actorForLink(19302,next.id).tenant.id).toBe(b.tenant.id);
+  const second=issueLinkCode(i),other=consumeCode(second.code,i.tenant.cnpj,19302,'5511999998888');decideLink(i,other.id,'approve');expect(actorForLink(19302,other.id).tenant.id).toBe(i.tenant.id);
+  expect(db.portfolioLinks.find(x=>x.id===old.id)?.status).toBe('REVOGADO');
+ })
+});
+test('HTTP portal confirma aprovação/recusa e relink; permissões e ambiente são avaliados no backend',async()=>{
+ const secret=process.env.JWT_SECRET;process.env.JWT_SECRET=randomBytes(32).toString('hex');
+ try{await db.runTestLabEphemeral(async()=>{
+  const {b,i}=setup();b.profile.permissions={...b.profile.permissions,usuarios:'sem_acesso'};
+  const op=actorFor(b.user.id,b.tenant.id),old=consumeCode(issueCode(op),undefined,19303,'5511999998888');
+  const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));
+  const base='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/api/v1/portfolio';
+  const auth=(a:typeof b)=>jwt.sign({actor_type:a.role,role:a.role,user_id:a.user.id,tenant_id:a.tenant.id,rbac_profile_id:a.profile.id,...(a.role==='CORRETORA'?{broker_id:a.owner}:{insurer_id:a.owner})},process.env.JWT_SECRET!,{expiresIn:600});
+  const request=(a:typeof b,path:string,body?:object)=>fetch(base+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+auth(a),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+  try{
+   let overview=await request(b,'/overview');expect(await overview.json()).toMatchObject({canManage:false,linkAdminCount:0,links:[{id:old.id,status:'PENDENTE',own:true}]});
+   const denied=await request(b,'/links/'+old.id,{action:'approve'});expect(denied.status).toBe(403);expect(await denied.json()).toMatchObject({status:'erro',mensagem:expect.stringContaining('administrador')});
+   b.user.is_admin_da_conta=true;overview=await request(b,'/overview');expect(await overview.json()).toMatchObject({canManage:true,linkAdminCount:1});
+   expect((await request(i,'/links/'+old.id,{action:'approve'})).status).toBe(404);
+   let ok=await request(b,'/links/'+old.id,{action:'approve'});expect(ok.status).toBe(200);expect(await ok.json()).toMatchObject({status:'sucesso',link_status:'ATIVO'});
+   ok=await request(b,'/links/'+old.id,{action:'revoke'});expect(await ok.json()).toMatchObject({link_status:'REVOGADO'});
+   expect((await request(i,'/pair',{relink_id:old.id})).status).toBe(404);
+   const fresh=await request(b,'/pair',{relink_id:old.id});expect(fresh.status).toBe(200);const result=await fresh.json() as any;expect(result).toMatchObject({status:'sucesso',code:expect.stringMatching(/^[a-f0-9]{24}$/),link_id:expect.any(String),expires_at:expect.any(Number)});
+   expect(result.link_id).not.toBe(old.id);const linked=consumeCode(result.code,undefined,19303,'5511999998888');expect(linked.id).toBe(result.link_id);
+   // Ensure channel blocking is an explicit error, not a fake success or elevation.
+   db.channelBlocks=[{tenant:'br',owner:'admin',channel:'TELEGRAM',by:'admin'}];const blocked=await request(b,'/links/'+linked.id,{action:'approve'});expect(blocked.status).toBe(403);expect(await blocked.json()).toMatchObject({mensagem:expect.stringContaining('indisponível')});expect(linked.status).toBe('PENDENTE');
+   db.channelBlocks=[];const rejected=await request(b,'/links/'+linked.id,{action:'reject'});expect(await rejected.json()).toMatchObject({link_status:'RECUSADO'});expect((await request(b,'/links/'+linked.id,{action:'approve'})).status).toBe(409);
+   overview=await request(b,'/overview');const final=await overview.json() as any;expect(final.links.map((x:any)=>x.status)).toEqual(['REVOGADO','RECUSADO']);
+  }finally{server.closeAllConnections();server.close()}
+ })}finally{if(secret===undefined)delete process.env.JWT_SECRET;else process.env.JWT_SECRET=secret}
 });
