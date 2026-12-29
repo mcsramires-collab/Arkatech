@@ -1,7 +1,7 @@
 import { handlePortfolio, portfolioMode, leavePortfolio, portfolioCallback, portfolioMarkup, canDownloadPortfolio, type PortfolioReply } from './portfolioBot';
-import { deliverPortfolioNotifications, actorForLink, has } from './portfolioAccess';
+import { deliverPortfolioNotifications, actorForLink, has, pairingStart, pairingCode, linksForChat } from './portfolioAccess';
 import { dbStore as db } from './dbStore';
-import { handle, expireSessions, canReceive, buttonsFor, takeButton } from './botFlow';
+import { handle, expireSessions, canReceive, buttonsFor, takeButton, transportIdle } from './botFlow';
 import { messageHtml, formatCnpj } from './telegramPresentation';
 import { parseTelegramDocuments, maxFile } from './telegramDocuments';
 import { telegramEnvironment, telegramTenantEligible } from './channelAccess';
@@ -38,7 +38,7 @@ async function api<T>(method:string,params:object):Promise<T>{
 }
 async function send(chat_id:number,reply:string,notification=false){
   const ask=reply==='CONTACT';
-  const text=ask?'🔐 Bem-vindo à Arckatech\nPara começar, compartilhe seu próprio contato pelo botão abaixo.':reply;
+  const text=ask?'🔐 Bem-vindo à Arckatech\nCompartilhe seu contato pelo botão abaixo. Use somente seu próprio número.':reply;
   const chunks=text.match(/[\s\S]{1,1900}/gu)||[];
   for(const [i,chunk] of chunks.entries()){
     const reply_markup=notification||i!==chunks.length-1?undefined:ask?
@@ -46,6 +46,9 @@ async function send(chat_id:number,reply:string,notification=false){
       buttonsFor(chat_id)||{remove_keyboard:true};
     await api('sendMessage',{chat_id,text:messageHtml(chunk),parse_mode:'HTML',protect_content:true,reply_markup});
   }
+}
+export async function sendMiniAppReceipt(chat:number,receipt:string){
+  try{await send(chat,receipt,true)}catch{console.warn('[Telegram] Não foi possível entregar o retorno da Mini App no chat.')}
 }
 export function privateSender(m:Message){
   return m.chat.type==='private' && !!m.from && !m.from.is_bot && m.chat.id===m.from.id &&
@@ -95,7 +98,7 @@ async function receive(u:Update){
     const valid=chat?.type==='private'&&chat.id===cb.from.id&&!cb.from.is_bot;
     const bo=cb.data?.startsWith('bo:');
     const action=valid&&cb.data?(bo?portfolioCallback(chat!.id,cb.data):!portfolioMode(chat!.id)?takeButton(chat!.id,cb.data):undefined):undefined;
-    await api('answerCallbackQuery',{callback_query_id:cb.id,...(!action?{text:'Menu expirado. Envie /start para continuar.',show_alert:true}:{})});
+    await api('answerCallbackQuery',{callback_query_id:cb.id,...(!action?{text:'Menu expirado. Envie uma mensagem para continuar.',show_alert:true}:{})});
     if(!action||action==='noop')return;
     if(action==='transport'){leavePortfolio(chat!.id);return send(chat!.id,handle({chat:chat!.id,name:cb.from.first_name,ref:String(u.update_id),text:'/start'}))}
     if(bo||action==='/gestao')return sendPortfolio(chat!.id,await handlePortfolio({chat:chat!.id,action}));
@@ -111,14 +114,22 @@ async function receive(u:Update){
   let reply:string;
   try{
     const chat=m.chat.id;
-    if(m.text==='/start'||m.text==='/transportador')leavePortfolio(chat);
-    if(m.text==='/gestao'||portfolioMode(chat)){
+    const plain=(m.text||'').trim();
+    const explicitPair=pairingStart(plain);
+    if(explicitPair)return sendPortfolio(chat,await handlePortfolio({chat,text:plain}));
+    if(!portfolioMode(chat)&&transportIdle(chat)&&pairingCode(plain)&&/[a-f]/i.test(plain))
+      return sendPortfolio(chat,await handlePortfolio({chat,text:plain,action:'pair:code'}));
+    if(/^\/start(?:@[a-z0-9_]+)?$/i.test(plain)||plain==='/transportador')leavePortfolio(chat);
+    // Corporate-only returning users see their portfolio instead of the transport CNPJ flow.
+    if(!portfolioMode(chat)&&!m.contact&&!m.document&&!canReceive(chat)&&(linksForChat(chat).length>0||db.portfolioLinks.some(l=>l.chat===chat&&l.status==='PENDENTE'&&l.env===telegramEnvironment()))&&(/^(ol[aá]|oi|bom dia|boa tarde|boa noite|menu|iniciar|\/start)$/i.test(plain)||!plain.startsWith('/')))
+      return sendPortfolio(chat,await handlePortfolio({chat,text:'/gestao'}));
+    if(plain==='/gestao'||portfolioMode(chat)){
       if(m.document&&!canDownloadPortfolio(chat))return sendPortfolio(chat,{text:'Abra um rascunho de cadastro antes de anexar o PDF.'});
       let pdf: {filename:string;buffer:Buffer}|undefined;
       try{if(m.document)pdf={filename:m.document.file_name||'documento.pdf',buffer:await downloadBytes(m.document,'pdf')}}catch{return sendPortfolio(chat,{text:'⚠️ Envie um PDF válido de até 5 MiB.'})}
       return sendPortfolio(chat,await handlePortfolio({chat,text:m.text,phone:m.contact?.phone_number,pdf}));
     }
-    if(m.document && !canReceive(chat))return send(chat,'Compartilhe seu contato com /start e aguarde a aprovação do ADM.');
+    if(m.document && !canReceive(chat))return send(chat,handle({chat,name:m.from!.first_name,ref:String(u.update_id),text:'/start'}));
     const input={chat,name:m.from!.first_name,ref:String(u.update_id),text:m.text,phone:m.contact?.phone_number};
     if(m.document){
       const ext=m.document.file_name?.toLowerCase().match(/\.([a-z]+)$/)?.[1];
@@ -126,9 +137,9 @@ async function receive(u:Update){
       else if(ext==='pdf'||ext==='txt'||ext==='csv'||ext==='zip'){
         const documents=await parseTelegramDocuments(m.document.file_name!,await downloadBytes(m.document,ext),input.ref);
         reply=handle({...input,documents});
-      }else reply='Formato não suportado. Envie XML, PDF textual, TXT, CSV ou ZIP de até 5 MiB.';
+      }else reply='Formato não suportado. Envie XML, PDF, TXT, CSV ou ZIP de até 5 MiB.';
     }else reply=handle(input);
-  }catch{reply='Não foi possível concluir. Confira o arquivo (XML, PDF textual, TXT, CSV ou ZIP até 5 MiB) e consulte antes de reenviar.'}
+  }catch{reply='Não foi possível concluir. Confira o arquivo (XML, PDF, TXT, CSV ou ZIP até 5 MiB) e consulte antes de reenviar.'}
   await send(m.chat.id,reply);
 }
 
@@ -210,3 +221,4 @@ export async function pollOnce(){
     db.persist();
   }
 }
+
