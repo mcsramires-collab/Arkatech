@@ -310,3 +310,21 @@ test('reenvia cadastro de teste já criado sem enviar fora da lista opcional; fa
     await expect(resendDraftInvite(i,d.id)).rejects.toThrow('indisponível');
   })}finally{mock.mockRestore();restore()}
 });
+
+test('resumo por documento preserva carteira e soma IS somente por registros averbados',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const {b,bind}=setup();bind(b,18713);
+    const now=new Date().toISOString();
+    const doc={tenant_id:'client',policy_id:'p',ambiente:'teste',timestamp:now,numero_documento:'101',chave_documento:'fiscal-1',valor_carga:100,valor_considerado_averbacao:125,status:'SUCESSO'} as Averbacao;
+    db.averbacoes=[{...doc,id:'s'},{...doc,id:'r',chave_documento:'fiscal-2',status:'ERRO'},{...doc,id:'x',tenant_id:'other',policy_id:'f',valor_considerado_averbacao:99999}];
+    await handlePortfolio({chat:18713,text:'/gestao'});
+    const link=db.portfolioLinks.find(l=>l.chat===18713)!;
+    await handlePortfolio({chat:18713,action:'link:'+link.id});
+    const query=await handlePortfolio({chat:18713,action:'query'});
+    expect(query.rows!.flat().map(x=>x[0])).toContain('🕘 Recentes');
+    const recent=await handlePortfolio({chat:18713,action:'query:recent'});
+    expect(recent.text).toContain('Importância segurada');expect(recent.text).not.toContain('99999');
+    const summary=await handlePortfolio({chat:18713,action:'query:summary'});
+    expect(summary.text).toContain('Documentos distintos: 2');expect(summary.text).toContain('Averbados: 1');expect(summary.text).toContain('Recusados: 1');
+  });
+});
