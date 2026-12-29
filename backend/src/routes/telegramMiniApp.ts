@@ -2,7 +2,8 @@ import express,{Router} from 'express';
 import {randomBytes,randomUUID} from 'crypto';
 import {miniAppUrl,verifyTelegramInitData} from '../services/telegramWebAppAuth';
 import {listMiniAppCompanies,prepareMiniApp,confirmMiniApp,queryMiniApp} from '../services/telegramMiniApp';
-import {sendMiniAppReceipt} from '../services/telegram';
+import {sendMiniAppReceipt,sendMiniAppReport} from '../services/telegram';
+import {buildQueryReport} from '../services/telegramQueryReport';
 import {portfolioMiniAppPage} from './telegramPortfolioMiniAppPage';
 import {openPortfolioMiniApp,actPortfolioMiniApp,portfolioMiniAppDocument} from '../services/telegramPortfolioMiniApp';
 import {PortfolioError} from '../services/portfolioAccess';
@@ -27,6 +28,7 @@ telegramMiniAppRouter.get('/',(req,res)=>{
 // Authenticate and check the live draft before accepting any binary upload.
 // Only one analysis runs at once to bound PDF/ZIP expansion and OCR load.
 let analyzing=false;
+const exporting=new Set<number>();
 const raw=express.raw({type:'application/octet-stream',limit:maxFile,inflate:false});
 telegramMiniAppRouter.post('/batch-upload',(req,res)=>{
   const chat=verifyTelegramInitData(req.get('X-Telegram-Init-Data')||'',process.env.TELEGRAM_BOT_TOKEN?.trim()||'');
@@ -75,13 +77,19 @@ telegramMiniAppRouter.post('/:action',async(req,res)=>{
         void sendMiniAppReceipt(chat,receipt);
         return res.json({receipt});
       }
-      case 'query':return res.json(queryMiniApp(chat,req.body.filter));
+      case 'query':return res.json(queryMiniApp(chat,req.body.filter,req.body.page));
+      case 'query-export':{
+        if(exporting.has(chat)||exporting.size>=3)return res.status(429).json({message:'Já existe uma exportação em andamento. Aguarde e tente novamente.'});
+        exporting.add(chat);
+        try{const file=await buildQueryReport(chat,req.body.filter,req.body.format);await sendMiniAppReport(chat,file);return res.json({sent:true,count:file.count,filename:file.filename});}
+        finally{exporting.delete(chat)}
+      }
       default:return res.sendStatus(404);
     }
   }catch(e){
     if(e instanceof PortfolioError)return res.status(e.status).json({message:e.message});
     const msg=e instanceof Error?e.message:'';
-    const safe=/^(Preencha|Informe|Modelo fiscal|O valor|Dados fiscais|Chave|Nenhuma empresa|Fila de fichas|Selecione|Ficha expirada|Ficha alterada|Conclua|Confira os documentos|Os destinos|Vínculo indisponível|Empresa indisponível|Filtro inválido)/.test(msg);
+    const safe=/^(Preencha|Informe|Modelo fiscal|O valor|Dados fiscais|Chave|Nenhuma empresa|Fila de fichas|Selecione|Ficha expirada|Ficha alterada|Conclua|Confira os documentos|Os destinos|Vínculo indisponível|Empresa indisponível|Filtro inválido|Formato de exportação inválido|Nenhuma averbação localizada|Mais de 5\.000 registros|Não foi possível entregar o arquivo)/.test(msg);
     return res.status(400).json({message:safe?msg:'Não foi possível concluir. Confira os dados ou consulte antes de reenviar.'});
   }
 });
