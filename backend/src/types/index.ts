@@ -583,6 +583,7 @@ export interface TenantUser {
   email: string;
   password_hash: string;
   rbac_profile_id?: string; // opcional para TRANSPORTADOR (ver is_admin_da_conta)
+  access_revision?: string; // invalida sessões pessoais anteriores a alterações administrativas
   is_admin_da_conta?: boolean; // administrador explícito da conta; backoffice também usa no onboarding e na gestão de vínculos Telegram
   status: 'ATIVO' | 'INATIVO';
   created_at: string;
