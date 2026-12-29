@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { dbStore as db } from '../services/dbStore';
 import { channels, allowed, telegramTenantEligible, matchesTelegramCompany } from '../services/channelAccess';
+import { listLabPortfolioLinks, decideLabPortfolioLink, PortfolioError } from '../services/portfolioAccess';
 import { normalizePhone } from '../services/whatsappMessageService';
 import { authMiddleware, AuthenticatedRequest, backofficeAuthMiddleware, BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 
@@ -64,7 +65,7 @@ channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (re
     return res.status(403).json({status:'erro',mensagem:'Aprovação disponível somente com o Telegram em teste.'});
   }
   const {action,id,tenant,cnpj,kind='link'}=req.body||{};
-  if(!['list','approve','reject'].includes(action)||!['link','analysis'].includes(kind)){
+  if(!['list','approve','reject'].includes(action)||!['link','analysis','management'].includes(kind)){
     return res.status(400).json({status:'erro',mensagem:'Ação inválida.'});
   }
   const companies=new Map(db.tenants.filter(t=>t.ambiente==='teste' && t.role==='TRANSPORTADOR').map(t=>[t.id,t]));
@@ -72,6 +73,10 @@ channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (re
   const analyses=db.telegramCompanyRequests.filter(r=>r.ambiente==='teste' && r.status==='PENDENTE');
   const conflict=()=>res.status(409).json({status:'erro',mensagem:'Pedido indisponível, alterado ou bloqueado. Atualize a lista.'});
   const now=new Date().toISOString();
+  if(action!=='list'&&kind==='management'){
+    try{decideLabPortfolioLink(actor.user_id,{id,tenant,cnpj},action);}
+    catch(e){return res.status(e instanceof PortfolioError?e.status:500).json({status:'erro',mensagem:e instanceof PortfolioError?e.message:'Não foi possível concluir a operação.'});}
+  }
   if(action!=='list' && kind==='link'){
     const contact=pending.find(c=>c.id===id && c.tenant===tenant);
     const company=companies.get(tenant);
@@ -122,5 +127,5 @@ channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (re
       .map(t=>({id:t.id,company:t.razao_social,cnpj:t.cnpj}));
     return {id,tenant:'',name,phone,updated,company:'Cadastro em análise',cnpj,enabled:candidates.length>0,kind:'analysis' as const,candidates};
   });
-  return res.json({status:'sucesso',contacts:[...contacts,...requests].sort((a,b)=>b.updated.localeCompare(a.updated))});
+  return res.json({status:'sucesso',contacts:[...contacts,...requests,...listLabPortfolioLinks(actor.user_id)].sort((a,b)=>b.updated.localeCompare(a.updated))});
 });
