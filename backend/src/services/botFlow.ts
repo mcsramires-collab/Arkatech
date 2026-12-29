@@ -78,7 +78,7 @@ function submit(chat:number,phone:string,xml:string,ref:string,ids:string[],file
         files:[{filename,xml_content:xml,external_id:'telegram:'+ref+':'+person.id}],policies});
       const lines=r.tentativas.map(a=>{
         const record=db.averbacoes.find(v=>v.id===a.averbacao_id && v.tenant_id===id && v.ambiente===t.ambiente);
-        if(compact)return t.razao_social+' • '+a.ramo+' • '+(record?.status||a.status)+(record?' • IS considerada '+cash(record.valor_considerado_averbacao)+' • Protocolo '+(record.protocolo_interno_averbacao||'—')+' • Averbação '+(record.numero_averbacao||'—'):' • '+a.codigo);
+        if(compact)return t.razao_social+' • '+a.ramo+' • '+(record?.status||a.status)+(record?' • IS considerada '+cash(record.valor_considerado_averbacao)+' • Protocolo '+(record.protocolo_interno_averbacao||'—')+' • Averbação '+(record.numero_averbacao||'—')+' • '+when(record)+(record.status!=='SUCESSO'&&record.mensagem_resposta?' • '+record.mensagem_resposta.slice(0,180):''):' • '+a.codigo);
         return record?receipt(t,record):companyCard(t)+'\nRamo: '+a.ramo+'\nStatus: '+a.status+'\nCódigo: '+a.codigo;
       });
       return '📋 Retorno do envio\nEnviado por: '+person.name+'\n\n'+(r.duplicate?'⚠️ Documento duplicado — nenhuma nova averbação.\n'+companyCard(t)+'\nConsulte o registro original.':lines.join('\n\n')||company(t)+' • sem confirmação.');
@@ -414,9 +414,10 @@ function rowsFor(chat:number,s:Session):ActionRow[]{
   if(step?.kind==='batch'){
     const rows:ActionRow[]=[];
     if(step.items.some(d=>d.ids.length===1))rows.push([['✅ Enviar destinos únicos','batch:unique']]);
-    if(step.items.some(d=>d.ids.length>1)){
-      rows.push([['✅ Enviar a todos os destinos compatíveis','batch:all']]);
-      [...new Set(step.items.flatMap(d=>d.ids))].slice(0,12).forEach((id,i)=>{
+    if(step.items.some(d=>d.ids.length>1))rows.push([['✅ Enviar a todos os destinos compatíveis','batch:all']]);
+    const companies=[...new Set(step.items.flatMap(d=>d.ids))];
+    if(companies.length>1){
+      companies.slice(0,12).forEach((id,i)=>{
         const t=ts.find(t=>t.id===id);
         if(t)rows.push([[('Enviar para '+t.razao_social+' ('+step.items.filter(d=>d.ids.includes(id)).length+' docs)').slice(0,64),'batch:company:'+i]]);
       });
