@@ -14,7 +14,7 @@ type DraftStatus='RASCUNHO'|'PENDENTE'|'APROVADO'|'REJEITADO'|'CANCELADO';
 type Fields=Record<string,string>;
 export interface PortfolioDraft {
   id:string;userId:string;tenantId:string;env:Tenant['ambiente'];insurerId:string;requesterBrokerId?:string;leaderId?:string;action:DelegationAction;
-  targetId?:string;coverageId?:string;baseline?:string;fields:Fields;suggestions?:string[];document?:{filename:string;sha256:string;sealed:string};
+  targetId?:string;coverageId?:string;baseline?:string;fields:Fields;extractedValues?:Fields;suggestions?:string[];document?:{filename:string;sha256:string;sealed:string};
   limits?:{lmi?:number;lmg?:number;ambiguous?:number};documentType?:'APOLICE'|'PROPOSTA'|'DESCONHECIDO';
   status:DraftStatus;created:string;updated:string;approvalId?:string;resolvedBy?:string;notify?:boolean;result?:{tenantId?:string;policyId?:string;invite?:string;inviteReason?:string;inviteAttemptAt?:string};history:{by:string;at:string;action:string}[];
 }
@@ -91,7 +91,7 @@ function checkActionView(a:PortfolioActor,action:DelegationAction){
   else if(action==='EDITAR_APOLICE'||action==='CRIAR_APOLICE')requireAccess(a,'apolices');
   else requireAccess(a,'coberturas');
 }
-function editable(a:PortfolioActor,id:string){
+export function editable(a:PortfolioActor,id:string){
   const d=draftFor(a,id);checkAction(a,d.action);
   if(!(owns(a,d)&&d.status==='RASCUNHO'||canReview(a,d)&&d.status==='PENDENTE'&&has(a,'delegacao_corretora',true)))deny();return d;
 }
@@ -189,7 +189,8 @@ export async function analyzeDraft(a:PortfolioActor,id:string,filename:string,bu
     ...(extracted.fields.cnpjs_adicionais?['Há outros CNPJs no documento (por exemplo, corretora e seguradora). Nenhum foi vinculado automaticamente.']:[]),
     ...(extracted.ramos.length>1?['Mais de um ramo identificado. Selecione um ramo por solicitação.']:[]),
     ...(!text.trim()?['PDF sem texto extraível; OCR não habilitado. Preencha manualmente.']:[])];
-  d.fields={...d.fields,...fields};d.document={filename:filename.replace(/[^\w.-]/g,'_').slice(0,100),sha256:createHash('sha256').update(buffer).digest('hex'),sealed};history(d,a,'PDF_ANALISADO');db.persist();return d;
+  for(const [k,v] of Object.entries(d.extractedValues||{}))if(d.fields[k]===v&&!Object.hasOwn(fields,k))delete d.fields[k];
+  d.extractedValues={...fields};d.fields={...d.fields,...fields};d.document={filename:filename.replace(/[^\w.-]/g,'_').slice(0,100),sha256:createHash('sha256').update(buffer).digest('hex'),sealed};history(d,a,'PDF_ANALISADO');db.persist();return d;
 }
 export function readDocument(a:PortfolioActor,id:string){
   const d=draftFor(a,id);if(!d.document)throw new PortfolioError(404,'Arquivo indisponível.');
@@ -349,3 +350,4 @@ export async function resolveManaged(a:PortfolioActor,requestId:string,decision:
   }
   const {tenant}=policyOutcome(d!,a,req!);await inviteIfNeeded(d!,tenant);return d!;
 }
+
