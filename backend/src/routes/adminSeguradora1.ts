@@ -1,3 +1,4 @@
+import { initializeFirstAccountAdmin, isFirstAccountUser, validBackofficeProfile } from '../services/backofficeProfileService';
 import { quality360Stage } from './quality360Target';
 import { normalizeRamo } from '../utils/ramo';
 import { normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
@@ -688,6 +689,14 @@ router.post('/tenant-users', requirePermission('usuarios', 'editar'), async (req
   const senhaTemporaria = gerarSenhaTemporaria();
   const passwordHash = await bcrypt.hash(senhaTemporaria, 10);
 
+  const tenant = dbStore.tenants.find(t => t.id === tenant_id);
+  if (!tenant || !['CORRETORA','SEGURADORA','TRANSPORTADOR'].includes(tenant.role)) {
+    return res.status(404).json({status:'erro', mensagem:'Empresa não localizada.'});
+  }
+  const first = isFirstAccountUser(tenant);
+  if (!first && tenant.role !== 'TRANSPORTADOR' && !validBackofficeProfile(tenant, rbac_profile_id)) {
+    return res.status(400).json({status:'erro', mensagem:'Selecione um perfil de acesso válido da empresa.'});
+  }
   const newUser: TenantUser = {
     id: uuidv4(),
     tenant_id,
@@ -699,6 +708,9 @@ router.post('/tenant-users', requirePermission('usuarios', 'editar'), async (req
     status: 'ATIVO',
     created_at: new Date().toISOString()
   };
+  if (first && !initializeFirstAccountAdmin(tenant, newUser)) {
+    return res.status(409).json({status:'erro', mensagem:'Empresa sem vínculo de gestão válido.'});
+  }
   dbStore.tenantUsers.push(newUser);
   dbStore.persist();
 
