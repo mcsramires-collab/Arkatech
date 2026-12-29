@@ -255,6 +255,18 @@ class PortalIdentityServiceImpl {
     return { purpose: record.purpose, affected_users: targetUsers.length };
   }
 
+  /** Remove somente este usuário dos tokens pendentes; outros tenants do mesmo e-mail permanecem. */
+  invalidateUserAccessTokens(userId: string): void {
+    let changed=false;
+    for (const record of this.records) {
+      if (record.used_at || record.invalidated_at || !record.target_user_ids.includes(userId)) continue;
+      record.target_user_ids=record.target_user_ids.filter(id=>id!==userId);
+      if (!record.target_user_ids.length) record.invalidated_at=new Date().toISOString();
+      changed=true;
+    }
+    if (changed) this.persist();
+  }
+
   /** Revoga JWTs pessoais emitidos antes de uma troca de senha já concluída. */
   isPortalSessionStale(userId: string, issuedAtSeconds: number | undefined): boolean {
     const issuedAtMs = typeof issuedAtSeconds === 'number' && Number.isFinite(issuedAtSeconds) && issuedAtSeconds > 0
