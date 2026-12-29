@@ -1,7 +1,7 @@
 // CI only: actual sandboxed Chromium with an intercepted fictional portal, never a live service.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {insurerAction} from './src/insurer-browser.mjs';
+import {insurerAction,wizardIdentification} from './src/insurer-browser.mjs';
 const origin='https://insurer.example.test';
 const browser=await chromium.launch({headless:true,chromiumSandbox:true,timeout:15000});
 try{
@@ -26,5 +26,8 @@ try{
   const anchor={id:'tenant_00000012345678_12345',cnpj:'00000012345678',name:'Q360 HML abc-123'};
   await assert.rejects(insurerAction(p,c,{kind:'insurer-channel',...credentials,anchor,blocked:true}),e=>e.code==='portal_target');
   assert.equal(mutationAttempt,false);
+  await p.setContent('<button onclick="document.querySelector(\'#ident\').hidden=false;this.remove()">Continuar sem documento</button><div id="ident" hidden><label>CNPJ ou CPF do segurado <input placeholder="00.000.000/0000-00"></label><button onclick="document.querySelector(\'#company\').hidden=false;this.parentElement.remove()">Continuar</button></div><div id="company" hidden><label>Razão Social <input><span>Obrigatório</span></label></div>');
+  await wizardIdentification(p,{fixture:{cnpj:'00000012345679'}});
+  assert(await p.getByLabel(/Razão Social/).isVisible());
   console.log('Insurer synthetic browser smoke: login and absence of target block mutation.');
 }finally{await browser.close();}
