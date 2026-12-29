@@ -32,3 +32,17 @@ test('activation stage errors are accepted by the remote bridge and do not expos
     await assert.rejects(r,e=>e instanceof Failure&&expected.test(e.message));
   }
 });
+
+test('wizard distinguishes manual transition, missing field, lost value and rejected validation',async()=>{
+  const b=new BrowserBridge(1000);
+  for(const [code,expected] of [
+    ['insurer_import_transition',/tela Identificação/],
+    ['insurer_cnpj_missing',/ausente, duplicado/],
+    ['insurer_cnpj_value',/não reteve/],
+    ['insurer_cnpj_blocked',/Continuar bloqueado/]
+  ]){
+    const r=b.submit({kind:'insurer-create'}),t=b.claim();
+    assert.equal(b.complete({id:t.id,status:'error',code}),true);
+    await assert.rejects(r,e=>e instanceof Failure&&expected.test(e.message));
+  }
+});
