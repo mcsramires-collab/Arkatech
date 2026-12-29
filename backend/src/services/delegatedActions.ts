@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { dbStore } from './dbStore';
 import { DelegationAction, Tenant, Policy, ApprovalRequest, PolicyCoverageValue, TenantOperationType } from '../types';
 import { createClientCredentialsSync } from '../utils/clientCredentials';
+import { quality360Stage } from '../routes/quality360Target';
 
 /**
  * Serviço compartilhado de ações delegadas da corretora (Permissões e Autonomia).
@@ -133,9 +134,12 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
       mensagem: 'CNPJ inválido. São aceitos CNPJs numéricos e alfanuméricos com 14 posições.'
     };
   }
-  const ambiente=options.ambiente||'producao';
-  const matches=dbStore.tenants.filter(t=>normalizeCnpj(t.cnpj)===cnpjLimpo&&(!options.ambiente||(t.ambiente===ambiente&&t.role==='TRANSPORTADOR')));
-  if(options.ambiente&&matches.length>1)return {ok:false,codigo:'conflito',mensagem:'Cadastro ambíguo no ambiente.'};
+  const dedicated=process.env.QUALITY360_HOMOLOGATION==='true';
+  if(dedicated&&(!quality360Stage()||options.ambiente==='producao'))return {ok:false,codigo:'erro',mensagem:'Ambiente Quality 360 não isolado; revise o atestado.'};
+  const scoped=dedicated||!!options.ambiente;
+  const ambiente=dedicated?'teste':options.ambiente||'producao';
+  const matches=dbStore.tenants.filter(t=>normalizeCnpj(t.cnpj)===cnpjLimpo&&(!scoped||(t.ambiente===ambiente&&t.role==='TRANSPORTADOR')));
+  if(scoped&&matches.length>1)return {ok:false,codigo:'conflito',mensagem:'Cadastro ambíguo no ambiente.'};
   let tenant = matches[0];
   let cliente_novo = false;
 
@@ -156,7 +160,7 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
     cliente_novo = true;
     const integrationCredentials = createClientCredentialsSync(ambiente==='teste'?'teste_segurado':'prod_segurado');
     tenant = {
-      id: options.ambiente?uuidv4():`tenant_${cnpjLimpo}_${Date.now()}`,
+      id: scoped?uuidv4():`tenant_${cnpjLimpo}_${Date.now()}`,
       cnpj,
       razao_social,
       status: 'ATIVO',
@@ -177,7 +181,7 @@ function aplicarCriarCliente(insurerId: string, brokerId: string, payload: Recor
   }
 
   const newPolicy: Policy = {
-    id: options.ambiente?uuidv4():`pol_${String(ramoNormalizado).toLowerCase()}_${Date.now()}`,
+    id: scoped?uuidv4():`pol_${String(ramoNormalizado).toLowerCase()}_${Date.now()}`,
     numero_apolice,
     ramo,
     tenant_id: tenant.id,
@@ -421,3 +425,4 @@ export function aplicarAcaoDelegada(
       return { ok: false, codigo: 'erro', mensagem: `Ação de delegação desconhecida: ${action}.` };
   }
 }
+
