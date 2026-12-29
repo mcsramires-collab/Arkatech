@@ -22,13 +22,13 @@ test('Quality360 somente atesta ambiente dedicado, chave correta e nenhuma trans
       const ok=await request();expect(ok.status).toBe(200);
       expect(await ok.json()).toEqual({protocol:1,environment:'teste',isolated:true});
       dbStore.tenants.push({role:'TRANSPORTADOR',ambiente:'producao'} as any);
-      expect((await request()).status).toBe(404);
+      let blocked=await request();expect(blocked.status).toBe(409);expect(await blocked.json()).toMatchObject({code:'NON_TEST_TRANSPORTERS',isolated:false});
       dbStore.tenants=[];
       process.env.TELEGRAM_ENV='producao';
-      expect((await request()).status).toBe(404);
+      blocked=await request();expect(blocked.status).toBe(409);expect(await blocked.json()).toMatchObject({code:'TELEGRAM_ENV_NOT_TEST'});
       process.env.TELEGRAM_ENV='teste';
       delete process.env.QUALITY360_HOMOLOGATION;
-      expect((await request()).status).toBe(404);
+      blocked=await request();expect(blocked.status).toBe(409);expect(await blocked.json()).toMatchObject({code:'HOMOLOGATION_DISABLED'});
     } finally { server.closeAllConnections(); server.close(); process.env=saved; }
   });
 });
@@ -77,3 +77,4 @@ test('criação via seguradora usa teste apenas quando a instância Quality360 e
     } finally { server.closeAllConnections(); server.close(); process.env=saved; }
   });
 });
+
