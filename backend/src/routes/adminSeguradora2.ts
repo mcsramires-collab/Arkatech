@@ -880,14 +880,14 @@ router.post('/brokers', async (req: BackofficeAuthenticatedRequest, res) => {
   let portalTenant: Tenant | undefined;
   let convite;
   if (Boolean(conceder_acesso_portal)) {
-    const integrationCredentials = await createClientCredentials('prod_corretora');
+    const integrationCredentials = await createClientCredentials(process.env.QUALITY360_HOMOLOGATION==='true'?'teste_corretora':'prod_corretora');
     portalTenant = {
       id: `tenant_corretora_${cnpjLimpo}_${Date.now()}`,
       cnpj,
       razao_social,
       nome_fantasia,
       status: 'ATIVO',
-      ambiente: 'producao',
+      ambiente: process.env.QUALITY360_HOMOLOGATION==='true'?'teste':'producao',
       client_id: integrationCredentials.client_id,
       client_secret_hash: integrationCredentials.client_secret_hash,
       role: 'CORRETORA',
@@ -1195,14 +1195,14 @@ router.put(
 
       if (!portalTenant) {
         const cnpjLimpo = normalizeCnpj(broker.cnpj);
-        const integrationCredentials = await createClientCredentials('prod_corretora');
+        const integrationCredentials = await createClientCredentials(process.env.QUALITY360_HOMOLOGATION==='true'?'teste_corretora':'prod_corretora');
         portalTenant = {
           id: `tenant_corretora_${cnpjLimpo}_${Date.now()}`,
           cnpj: broker.cnpj,
           razao_social: broker.razao_social || broker.nome,
           nome_fantasia: broker.nome_fantasia,
           status: 'ATIVO',
-          ambiente: 'producao',
+          ambiente: process.env.QUALITY360_HOMOLOGATION==='true'?'teste':'producao',
           client_id: integrationCredentials.client_id,
           client_secret_hash: integrationCredentials.client_secret_hash,
           role: 'CORRETORA',
@@ -1278,3 +1278,4 @@ router.put(
 );
 
 export default router;
+

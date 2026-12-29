@@ -41,7 +41,15 @@ export async function guard(c, fn=fetch) {
   try {r=await fn(c.api+'/quality360-target',{headers:{'x-quality360-target-key':c.targetKey},redirect:'error',signal:AbortSignal.timeout(12000)});}
   catch {throw new Blocked('Não foi possível confirmar isolamento da API');}
   const d=await r.json().catch(()=>({}));
-  need(r.ok && d.protocol===1 && d.environment==='teste' && d.isolated===true,'API sem atestado de homologação; nenhuma operação será realizada');
+  const reasons={
+    HOMOLOGATION_DISABLED:'API: QUALITY360_HOMOLOGATION precisa ser true.',
+    TELEGRAM_ENV_NOT_TEST:'API: TELEGRAM_ENV precisa ser teste.',
+    NON_TEST_TRANSPORTERS:'API: há transportador fora de teste. Revise os cadastros e use base dedicada; nenhuma operação será realizada.',
+    TARGET_KEY_INVALID:'API: chave dedicada ausente ou inválida.'
+  };
+  if(r.status===409&&d.protocol===1&&Object.hasOwn(reasons,d.code))throw new Blocked(reasons[d.code]);
+  if(r.status===404)throw new Blocked('API: endpoint de atestado indisponível ou chave divergente. Confira deploy e QUALITY360_TARGET_KEY nos dois serviços.');
+  need(r.ok && d.protocol===1 && d.environment==='teste' && d.isolated===true,'API sem atestado de homologação (HTTP '+r.status+'); nenhuma operação será realizada');
 }
 export async function success(c,path,options) {
   const r=await request(c,path,options);
@@ -49,3 +57,4 @@ export async function success(c,path,options) {
   return r.data;
 }
 export const safeCode=(v)=> typeof v==='string'&&/^[A-Z0-9_-]{1,60}$/.test(v)?v:'SEM_CODIGO';
+

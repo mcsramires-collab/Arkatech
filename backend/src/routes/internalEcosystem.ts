@@ -162,7 +162,7 @@ router.post('/ecosystem-partners', async (req, res) => {
   }
 
   const credentials = await createClientCredentials(
-    entityType === 'SEGURADORA' ? 'prod_seguradora' : 'prod_parceiro'
+    (process.env.QUALITY360_HOMOLOGATION==='true'?'teste_':'prod_')+(entityType==='SEGURADORA'?'seguradora':'parceiro')
   );
   const now = new Date().toISOString();
   const tenant: Tenant = {
@@ -171,7 +171,7 @@ router.post('/ecosystem-partners', async (req, res) => {
     razao_social: razaoSocial,
     nome_fantasia: nomeFantasia,
     status: 'ATIVO',
-    ambiente: 'producao',
+    ambiente: process.env.QUALITY360_HOMOLOGATION==='true'?'teste':'producao',
     client_id: credentials.client_id,
     client_secret_hash: credentials.client_secret_hash,
     role: entityType === 'SEGURADORA' ? 'SEGURADORA' : 'CORRETORA',
@@ -338,3 +338,4 @@ router.post('/ecosystem-partners/:kind/:id/reenviar-convite', async (req, res) =
 });
 
 export default router;
+

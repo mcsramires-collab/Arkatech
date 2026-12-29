@@ -29,6 +29,7 @@ import whatsappIntegrationRoutes from './routes/whatsappIntegration';
 import { internalApiKeyMiddleware } from './middleware/internalApiKeyMiddleware';
 import { backofficeOrInternalKeyMiddleware } from './middleware/backofficeOrInternalKeyMiddleware';
 import { onboardingMigrationReconcileMiddleware } from './middleware/onboardingMigrationReconcileMiddleware';
+import { telegramMiniAppRouter } from './routes/telegramMiniApp';
 import { quality360Target } from './routes/quality360Target';
 import { onboardingMigrationDueMiddleware } from './middleware/onboardingMigrationDueMiddleware';
 
@@ -36,6 +37,9 @@ dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Mini App has its own small JSON limit and same-origin security policy.
+app.use('/telegram/app',telegramMiniAppRouter);
 
 // Middlewares Globais
 app.use(cors());
@@ -116,5 +120,6 @@ if (require.main === module) {
 }
 
 export default app;
+
 
 

@@ -53,14 +53,14 @@ router.post('/insurers', async (req, res) => {
     });
   }
 
-  const integrationCredentials = await createClientCredentials('prod_seguradora');
+  const integrationCredentials = await createClientCredentials(process.env.QUALITY360_HOMOLOGATION==='true'?'teste_seguradora':'prod_seguradora');
 
   const newTenant: Tenant = {
     id: `tenant_seguradora_${cnpjLimpo}_${Date.now()}`,
     cnpj,
     razao_social,
     status: 'ATIVO',
-    ambiente: 'producao',
+    ambiente: process.env.QUALITY360_HOMOLOGATION==='true'?'teste':'producao',
     client_id: integrationCredentials.client_id,
     client_secret_hash: integrationCredentials.client_secret_hash,
     role: 'SEGURADORA',
@@ -275,3 +275,4 @@ router.get('/relatorio', (req, res) => {
 });
 
 export default router;
+

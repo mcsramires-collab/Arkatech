@@ -95,3 +95,20 @@ describe('delegatedActions - criar cliente', () => {
     expect(result.tenant.tipo_operacao).toBe('AMBOS');
   });
 });
+
+
+test('cadastro delegado legado cria exclusivamente em teste em instância Quality360 e bloqueia base mista',async()=>{
+  await dbStore.runTestLabEphemeral(()=>{
+    const saved={...process.env};
+    try{
+      process.env.QUALITY360_HOMOLOGATION='true';process.env.QUALITY360_TARGET_KEY='synthetic-'+ 'x'.repeat(32);process.env.TELEGRAM_ENV='teste';
+      dbStore.insurers=[{id:'I',cnpj:'11111111000111',nome:'I',created_at:''}];dbStore.brokers=[{id:'B',cnpj:'22222222000122',nome:'B',partner_type:'CORRETORA',created_at:''}];dbStore.tenants=[];dbStore.policies=[];
+      const payload={cnpj:'98765432000188',razao_social:'HML',ramo:'RCTRC',numero_apolice:'Q360'};
+      const result=aplicarAcaoDelegada('CRIAR_CLIENTE','I','B',payload);
+      expect(result.ok).toBe(true);expect(dbStore.tenants[0].ambiente).toBe('teste');
+      dbStore.tenants.push({...dbStore.tenants[0],id:'production',ambiente:'producao'});
+      expect(aplicarAcaoDelegada('CRIAR_CLIENTE','I','B',{...payload,cnpj:'98765432000288'}).ok).toBe(false);
+      expect(dbStore.tenants).toHaveLength(2);
+    }finally{process.env=saved}
+  });
+});

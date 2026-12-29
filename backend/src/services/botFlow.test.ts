@@ -121,6 +121,7 @@ test('consulta guiada por hora e minuto, escopo vivo e callbacks descartáveis',
     const click=(label:string)=>{
       const button=buttonsFor(chat)!.inline_keyboard.flat().find(b=>b.text===label)!;
       expect(button).toBeDefined();
+      if(!('callback_data' in button))throw Error('Expected callback');
       expect(takeButton(chat+1,button.callback_data)).toBeUndefined();
       const action=takeButton(chat,button.callback_data)!;
       expect(takeButton(chat,button.callback_data)).toBeUndefined();
@@ -196,5 +197,20 @@ test('lote de dois CT-es distintos só averba na confirmação e retorna protoco
     expect(result.match(/Protocolo /g)).toHaveLength(2);
     expect(db.fiscalDocuments).toHaveLength(2);
     expect(db.averbacoes).toHaveLength(2);
+  });
+});
+
+
+test('mensagem livre inicia contato e telefone previamente verificado retorna menu sem /start',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const newChat=18823,existing=18824;
+    db.tenants=[{id:'hello',role:'TRANSPORTADOR',cnpj:'11111111000111',razao_social:'Empresa',ambiente:'teste',status:'ATIVO',conta_ativada:true} as Tenant];
+    db.channelBlocks=[];db.botContacts=[{id:'h',tenant:'hello',chat:existing,phone:'5511999998888',name:'Ana',status:'ATIVO',updated:''}];db.telegramCompanyRequests=[];
+    expect(handle({chat:newChat,name:'Ana',text:'Olá',ref:'h'})).toBe('CONTACT');
+    expect(handle({chat:existing,name:'Ana',text:'Qualquer mensagem',ref:'h'})).toContain('Empresa');
+    expect(canReceive(existing)).toBe(true);
+    handle({chat:existing,name:'Ana',text:'/manual',ref:'h'});
+    expect(handle({chat:existing,name:'Ana',text:'Oi',ref:'h'})).toContain('chave');
+    db.botContacts[0].status='REVOGADO';expect(canReceive(existing)).toBe(false);
   });
 });

@@ -1,13 +1,14 @@
 import { randomBytes } from 'crypto';
 import { dbStore as db } from './dbStore';
 import { sameCnpj } from '../utils/cnpj';
+import { telegramEnvironment } from './channelAccess';
 import { normalizePhone } from './whatsappMessageService';
 import { formatCnpj, brDay, type ActionRow } from './telegramPresentation';
-import { actorForLink, linksForChat, consumeCode, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, portfolioTotals, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
+import { actorForLink, linksForChat, consumeCode, pairingCode, pairingStart, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, portfolioTotals, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
 import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, canResendDraftInvite, resendDraftInvite, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
 import type { Policy } from '../types';
 
-interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE';leaderQuery?:string;leaderPage?:number;moneyValue?:string}
+interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;pairCode?:string;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE';leaderQuery?:string;leaderPage?:number;moneyValue?:string}
 const sessions=new Map<number,Session>();
 export interface PortfolioReply {text:string;rows?:ActionRow[];contact?:boolean;file?:{filename:string;csv:string}}
 const reply=(text:string,rows:ActionRow[]=[]):PortfolioReply=>({text,rows});
@@ -28,9 +29,9 @@ export function portfolioMarkup(chat:number,r:PortfolioReply){
   return {inline_keyboard:r.rows.map(row=>row.map(([text,action])=>({text:text.slice(0,64),callback_data:'bo:'+s.nonce+':'+(s.actions!.push(action)-1),...(action==='submit'||action==='approve'?{style:'success'}:action==='reject'||action==='cancel'?{style:'danger'}:{})})))};
 }
 function homeScreen(chat:number,s:Session){
-  s.step='home';delete s.draft;delete s.client;delete s.policy;
-  const links=linksForChat(chat);const rows:ActionRow[]=links.slice(0,15).map(l=>[[l.actor.tenant.razao_social+' • '+l.actor.role,'link:'+l.link.id]]);
-  return reply('🏢 Gestão de carteira\nSelecione uma empresa autorizada ou solicite vínculo. Para ativar, gere um código em Configurações → Telegram no portal.\nO acesso só é liberado após aprovação.',[...rows,[['➕ Vincular empresa','pair'],['🚚 Transportador','transport']]]);
+  s.step='home';delete s.draft;delete s.client;delete s.policy;delete s.pairCode;delete s.cnpj;delete s.link;s.attempts=0;
+  const links=linksForChat(chat);const pending=db.portfolioLinks.filter(l=>l.chat===chat&&l.status==='PENDENTE'&&l.env===telegramEnvironment());const rows:ActionRow[]=links.slice(0,15).map(l=>[[l.actor.tenant.razao_social+' • '+l.actor.role,'link:'+l.link.id]]);
+  return reply('🏢 Gestão de carteira\nSelecione uma empresa autorizada ou solicite vínculo. Para ativar, gere um código em Configurações → Telegram no portal.\nO acesso só é liberado após aprovação.'+(pending.length?'\n⏳ '+pending.length+' solicitação(ões) aguardando aprovação no portal.':''),[...rows,[['➕ Vincular empresa','pair'],['🚚 Transportador','transport']]]);
 }
 function menu(a:PortfolioActor,s:Session){
   s.step='menu';delete s.draft;delete s.client;delete s.policy;
@@ -229,19 +230,31 @@ export interface PortfolioInput {chat:number;text?:string;action?:string;phone?:
 export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioReply>{
   const {chat}=input;let s=session(chat);
   try{
+    const incoming=pairingStart(input.text||'')||(input.action==='pair:code'||s?.step==='home'?pairingCode(input.text||''):undefined);
+    if(incoming){
+      s={expires:Date.now()+10*60000,step:'direct-phone',attempts:0,pairCode:incoming};sessions.set(chat,s);
+      return {text:'🔐 Vincular seu acesso de gestão\nCompartilhe seu próprio contato. O administrador da empresa aprovará o vínculo antes de liberar o acesso.',contact:true};
+    }
     if(!s||input.text==='/gestao'||input.action==='/gestao'){s={expires:Date.now()+15*60000,step:'home',attempts:0};sessions.set(chat,s);return homeScreen(chat,s)}
     delete s.nonce;delete s.actions;
     const action=input.action,text=(input.text||'').trim();
-    if(action==='home'||text==='/menu')return homeScreen(chat,s);
+    if(action==='home'||text==='/menu'||text==='/cancelar'||(!action&&['home','menu'].includes(s.step)&&/^(ol[aá]|oi|bom dia|boa tarde|boa noite|iniciar)$/i.test(text)))return homeScreen(chat,s);
+    if(s.step==='direct-phone'){
+      const phone=normalizePhone(input.phone||'');
+      if(!/^55[1-9]\d\d{8,9}$/.test(phone))return {text:'Compartilhe seu próprio contato pelo botão para concluir o vínculo.',contact:true};
+      const code=s.pairCode||'';delete s.pairCode;s.step='home';
+      consumeCode(code,undefined,chat,phone);
+      return reply('⏳ Pedido registrado. Solicite aprovação do administrador no portal.',home);
+    }
     if(action==='pair'){s.step='phone';return {text:'🔐 Compartilhe seu próprio contato. Depois informe CNPJ e código gerado no portal.',contact:true}}
     if(s.step==='phone'){
       const phone=normalizePhone(input.phone||'');if(!/^55[1-9]\d\d{8,9}$/.test(phone))return {text:'Compartilhe seu contato brasileiro pelo botão.',contact:true};
       s.phone=phone;s.step='cnpj';return reply('Informe o CNPJ da empresa de gestão.');
     }
-    if(s.step==='cnpj'&&!action){s.cnpj=text;s.step='code';return reply('Cole o código de vínculo de 24 caracteres gerado no portal (válido por 10 minutos). Não envie senha.')}
+    if(s.step==='cnpj'&&!action){if(!/^[A-Z0-9]{14}$/i.test(text.replace(/[.\/-]/g,'')))return reply('Informe um CNPJ válido ou use o link do portal.');s.cnpj=text;s.step='code';return reply('Cole o código de vínculo de 24 caracteres gerado no portal (válido por 10 minutos). Não envie senha.')}
     if(s.step==='code'&&!action){
       if(++s.attempts>5){leavePortfolio(chat);throw new PortfolioError(429,'Limite de tentativas. Abra /gestao novamente.')}
-      consumeCode(text,s.cnpj||'',chat,s.phone||'');return reply('⏳ Pedido registrado. Solicite aprovação do administrador no portal.',home);
+      consumeCode(text,s.cnpj||'',chat,s.phone||'');s.step='home';s.attempts=0;delete s.cnpj;return reply('⏳ Pedido registrado. Solicite aprovação do administrador no portal.',home);
     }
     if(action?.startsWith('link:')){s.link=action.slice(5);return menu(actorForLink(chat,s.link),s)}
     if(!s.link)return homeScreen(chat,s);
@@ -375,3 +388,4 @@ export function canDownloadPortfolio(chat:number){
   const s=session(chat);if(!s?.link||!s.draft)return false;
   try{const a=actorForLink(chat,s.link),d=draftFor(a,s.draft);return d.status==='RASCUNHO'&&d.action==='CRIAR_CLIENTE'&&d.userId===a.user.id&&d.tenantId===a.tenant.id&&has(a,'clientes',true)&&has(a,'apolices',true)}catch{return false}
 }
+

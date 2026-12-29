@@ -1021,7 +1021,7 @@ class DBStore {
       tenantExpressa,
       tenantTranslog,
       tenantInativo,
-      tenantProd,
+      ...(process.env.QUALITY360_HOMOLOGATION==='true'?[]:[tenantProd]),
       tenantPendenteAtivacao
     ];
 
@@ -1086,7 +1086,7 @@ class DBStore {
       aceita_averbacao_como_destinatario: false
     };
 
-    this.policies = [policy1, policy2, policyExcecao, policyProd];
+    this.policies = [policy1, policy2, policyExcecao, ...(process.env.QUALITY360_HOMOLOGATION==='true'?[]:[policyProd])];
 
     // Apólice do 5º transportador (fica visível só depois que ele ativar a conta)
     this.policies.push({
@@ -1302,7 +1302,7 @@ class DBStore {
     ];
 
     // 12. Ativação de Conta (Termo de Uso) — exemplo já aceito nos tenants de teste
-    this.activationTokens = [tenantExpressa, tenantTranslog, tenantInativo, tenantProd].map((t) => ({
+    this.activationTokens = [tenantExpressa, tenantTranslog, tenantInativo, ...(process.env.QUALITY360_HOMOLOGATION==='true'?[]:[tenantProd])].map((t) => ({
       id: uuidv4(),
       tenant_id: t.id,
       token: `act_${uuidv4()}`,
@@ -1375,5 +1375,6 @@ export const dbStore = new Proxy(rootStore, {
     return Reflect.set(labStorage.getStore() ?? target, key, value);
   }
 });
+
 
 
