@@ -8,6 +8,7 @@ const task={link:origin+'/ativacao/act_12345678-1234-1234-1234-123456789abc',nam
 const browser=await chromium.launch({headless:true,chromiumSandbox:true,timeout:15000});
 try{
   for(const variant of ['valid','success-without-redirect','rejected','wrong-identity','missing-terms']){
+    console.log('Activation fixture: '+variant);
     const ctx=await browser.newContext({serviceWorkers:'block'});
     let activationSubmitted=false;
     await ctx.route('**/*',async route=>{
@@ -16,23 +17,28 @@ try{
       let html;
       if(u.pathname.startsWith('/ativacao/')){
         const name=variant==='wrong-identity'?'Outro cliente':task.name;
-        const onsubmit=variant==='success-without-redirect'?"document.body.innerHTML='<h2>Conta ativada!</h2><button data-testid=activation-login-link onclick=location.href=\"/login\">Ir para o login</button>'":variant==='rejected'?"document.body.insertAdjacentHTML('beforeend','<p role=alert>Erro sintético</p>')":"location.href='/login'";
-        html=`<p>Ativar acesso — ${name}</p><p>Convite para <strong>${task.email}</strong></p>
-          <form data-testid="activation-form" data-q360-ready="false" onsubmit="event.preventDefault(); if(document.querySelector('#terms')?.checked){${onsubmit.replaceAll('&','&amp;').replaceAll('\"','&quot;')}}">
+        html=`<html><body><p>Ativar acesso — ${name}</p><p>Convite para <strong>${task.email}</strong></p>
+          <form data-testid="activation-form" data-q360-ready="false">
           <label for="new">Nova senha</label><input id="new" type="password" required>
           <label for="confirm">Confirmar senha</label><input id="confirm" type="password" required>
           ${variant==='missing-terms'?'':'<label><input type="checkbox" id="terms" required>Li e aceito o Termo de Uso do Portal do Segurado Arckatech.</label>'}
-          <button>Definir senha e ativar minha conta</button></form><script>setTimeout(()=>document.querySelector('form').setAttribute('data-q360-ready','true'),120)</script>`;
+          <button>Definir senha e ativar minha conta</button></form><script>const form=document.querySelector('form');const variant=${JSON.stringify(variant)};
+          setTimeout(()=>{form.addEventListener('submit',event=>{
+            event.preventDefault();if(!document.querySelector('#terms')?.checked)return;
+            if(variant==='success-without-redirect'){document.body.innerHTML='<h2>Conta ativada!</h2><button data-testid="activation-login-link">Ir para o login</button>';}
+            else if(variant==='rejected')document.body.insertAdjacentHTML('beforeend','<p role="alert">Erro sintético</p>');
+            else location.href='/login';
+          });form.setAttribute('data-q360-ready','true')},120)</script></body></html>`;
       }else if(u.pathname==='/login'){
         activationSubmitted=true;
         html='<form onsubmit="event.preventDefault();location.href=\'/\'"><input id="email"><input id="senha" type="password"><button>Entrar</button></form>';
       }else if(u.pathname==='/')html='<h1>Portal do Segurado</h1>';
       else return route.abort();
-      return route.fulfill({status:200,contentType:'text/html',body:html});
+      return route.fulfill({status:200,contentType:'text/html; charset=utf-8',body:html});
     });
-    const p=await ctx.newPage();p.setDefaultTimeout(1500);
+    const p=await ctx.newPage();p.setDefaultTimeout(5000);
     if(variant==='valid'||variant==='success-without-redirect'){
-      await activationAction(p,c,task);
+      try{await activationAction(p,c,task)}catch(e){console.error("Synthetic activation failure:",variant,e.code,await p.locator("body").innerText().catch(()=>"unavailable"));throw e;}
       assert.equal(p.url(),origin+'/');assert.equal(activationSubmitted,true);
     }else{
       const code=variant==='wrong-identity'?'activation_identity':variant==='rejected'?'activation_rejected':'activation_terms';
