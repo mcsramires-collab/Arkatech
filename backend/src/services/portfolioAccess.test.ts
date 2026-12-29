@@ -328,3 +328,33 @@ test('resumo por documento preserva carteira e soma IS somente por registros ave
     expect(summary.text).toContain('Documentos distintos: 2');expect(summary.text).toContain('Averbados: 1');expect(summary.text).toContain('Recusados: 1');
   });
 });
+
+
+test('link direto de uso único vincula por contato sem digitar CNPJ, aguarda aprovação e não aceita repetição',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const {b}=setup(),chat=18821;
+    const code=issueCode(b);
+    const first=await handlePortfolio({chat,text:'/start pair_'+code});
+    expect(first.contact).toBe(true);
+    expect((await handlePortfolio({chat,text:'olá'})).contact).toBe(true);
+    const submitted=await handlePortfolio({chat,phone:'5511999998888'});
+    expect(submitted.text).toContain('Pedido registrado');
+    const l=db.portfolioLinks.find(x=>x.chat===chat)!;
+    expect(l.status).toBe('PENDENTE');expect(l.tenantId).toBe(b.tenant.id);
+    expect(()=>actorForLink(chat,l.id)).toThrow();
+    expect((await handlePortfolio({chat,text:'olá'})).text).toContain('aguardando aprovação');
+    expect(()=>consumeCode(code,undefined,chat+1,'5511999998888')).toThrow();
+    decideLink(b,l.id,'approve');
+    expect(actorForLink(chat,l.id).owner).toBe(b.owner);
+    decideLink(b,l.id,'revoke');expect(()=>actorForLink(chat,l.id)).toThrow();
+  });
+});
+test('novo código substitui o anterior, código manual aceita caracteres invisíveis e valida empresa',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const {b,i}=setup();
+    const old=issueCode(b),next=issueCode(b);
+    expect(()=>consumeCode(old,undefined,18822,'5511999998888')).toThrow();
+    expect(()=>consumeCode(next,i.tenant.cnpj,18822,'5511999998888')).toThrow(/não corresponde/);
+    const l=consumeCode(' '+next.toUpperCase()+'\u200b ',b.tenant.cnpj,18822,'5511999998888');expect(l.status).toBe('PENDENTE');
+  });
+});
