@@ -31,7 +31,7 @@ const emptyForm = {
   admin_email: ''
 };
 
-export function EcosystemRegistryLauncher() {
+export function EcosystemRegistryLauncher({onManageUsers}:{onManageUsers:(tenantId:string)=>void}) {
   const [open, setOpen] = useState(false);
   const [partners, setPartners] = useState<EcosystemPartner[]>([]);
   const [loading, setLoading] = useState(false);
@@ -356,6 +356,9 @@ export function EcosystemRegistryLauncher() {
                               <button type="button" className="btn btn-secondary" onClick={() => resendInvitation(partner)}>
                                 <Mail size={13} /> Convite
                               </button>
+                              {partner.tenant_id&&<button type="button" className="btn btn-secondary" onClick={()=>{setOpen(false);onManageUsers(partner.tenant_id!)}}>
+                                <Users size={13}/> Usuários
+                              </button>}
                             </div>
                           </td>
                         </tr>

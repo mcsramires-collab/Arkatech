@@ -3,7 +3,7 @@ import { quality360Stage } from './quality360Target';
 import { normalizeRamo } from '../utils/ramo';
 import { normalizeCnpj, isCnpjFormatValid } from '../utils/cnpj';
 import { createClientCredentials } from '../utils/clientCredentials';
-import { Router } from 'express';
+import { Router, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -607,9 +607,19 @@ router.post('/policies/bulk-update', requirePermission('apolices', 'editar'), (r
   return res.json({ status: 'sucesso', total_atualizadas: atualizadas });
 });
 
+// As rotas legadas de usuários/RBAC não podem ser chamadas apenas com a chave
+// compartilhada do BFF: ela não identifica a pessoa que concede privilégios.
+function requirePersonalInternalAdmin(req:BackofficeAuthenticatedRequest,res:Response,next:NextFunction){
+  const a=req.backoffice;
+  if(a?.actor_type!=='INTERNAL_USER'||a.role!=='ADM'||!dbStore.internalUsers.some(u=>u.id===a.user_id&&u.status==='ATIVO'&&u.role==='ADM'&&!u.temporary_until)){
+    return res.status(403).json({status:'erro',mensagem:'Acesso exclusivo do ADM interno autenticado.'});
+  }
+  next();
+}
+
 // --- F. Perfis de Acesso (RBAC) ---
 // Sem consumidor no Portal da Seguradora hoje — administração interna, exclusiva de ADM.
-router.get('/rbac-profiles', (req: BackofficeAuthenticatedRequest, res) => {
+router.get('/rbac-profiles', requirePersonalInternalAdmin, (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { owner_type, owner_id } = req.query;
   let items = dbStore.rbacProfiles;
@@ -618,7 +628,7 @@ router.get('/rbac-profiles', (req: BackofficeAuthenticatedRequest, res) => {
   return res.json({ status: 'sucesso', profiles: items });
 });
 
-router.post('/rbac-profiles', (req: BackofficeAuthenticatedRequest, res) => {
+router.post('/rbac-profiles', requirePersonalInternalAdmin, (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { owner_type, owner_id, nome_perfil, permissions } = req.body;
   if (!owner_type || !nome_perfil || !permissions) {
@@ -638,7 +648,7 @@ router.post('/rbac-profiles', (req: BackofficeAuthenticatedRequest, res) => {
   return res.json({ status: 'sucesso', profile: newProfile });
 });
 
-router.put('/rbac-profiles/:id', (req: BackofficeAuthenticatedRequest, res) => {
+router.put('/rbac-profiles/:id', requirePersonalInternalAdmin, (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { id } = req.params;
   const profile = dbStore.rbacProfiles.find((p) => p.id === id);
@@ -652,7 +662,7 @@ router.put('/rbac-profiles/:id', (req: BackofficeAuthenticatedRequest, res) => {
   return res.json({ status: 'sucesso', profile });
 });
 
-router.delete('/rbac-profiles/:id', (req: BackofficeAuthenticatedRequest, res) => {
+router.delete('/rbac-profiles/:id', requirePersonalInternalAdmin, (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { id } = req.params;
   dbStore.rbacProfiles = dbStore.rbacProfiles.filter((p) => p.id !== id);
@@ -662,7 +672,7 @@ router.delete('/rbac-profiles/:id', (req: BackofficeAuthenticatedRequest, res) =
 
 // --- G. Usuários Internos do Tenant (seguradora/corretora/transportador) ---
 // Sem consumidor no Portal da Seguradora hoje — administração interna, exclusiva de ADM.
-router.get('/tenant-users', requirePermission('usuarios', 'ver'), (req: BackofficeAuthenticatedRequest, res) => {
+router.get('/tenant-users', requirePersonalInternalAdmin, requirePermission('usuarios', 'ver'), (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { tenant_id } = req.query;
   let items = dbStore.tenantUsers;
@@ -679,7 +689,7 @@ function gerarSenhaTemporaria(): string {
   return crypto.randomBytes(9).toString('base64url');
 }
 
-router.post('/tenant-users', requirePermission('usuarios', 'editar'), async (req: BackofficeAuthenticatedRequest, res) => {
+router.post('/tenant-users', requirePersonalInternalAdmin, requirePermission('usuarios', 'editar'), async (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { tenant_id, nome, email, rbac_profile_id, is_admin_da_conta } = req.body;
   if (!tenant_id || !nome || !email) {
@@ -718,7 +728,7 @@ router.post('/tenant-users', requirePermission('usuarios', 'editar'), async (req
   return res.json({ status: 'sucesso', user: userSemSenha, senha_temporaria: senhaTemporaria });
 });
 
-router.put('/tenant-users/:id', requirePermission('usuarios', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
+router.put('/tenant-users/:id', requirePersonalInternalAdmin, requirePermission('usuarios', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { id } = req.params;
   const user = dbStore.tenantUsers.find((u) => u.id === id);
@@ -736,7 +746,7 @@ router.put('/tenant-users/:id', requirePermission('usuarios', 'editar'), (req: B
   return res.json({ status: 'sucesso', user: userSemSenha });
 });
 
-router.delete('/tenant-users/:id', requirePermission('usuarios', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
+router.delete('/tenant-users/:id', requirePersonalInternalAdmin, requirePermission('usuarios', 'editar'), (req: BackofficeAuthenticatedRequest, res) => {
   if (!apenasInternalUser(req, res)) return;
   const { id } = req.params;
   dbStore.tenantUsers = dbStore.tenantUsers.filter((u) => u.id !== id);
