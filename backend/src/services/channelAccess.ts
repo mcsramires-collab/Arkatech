@@ -1,5 +1,6 @@
 import { dbStore } from './dbStore';
 import type { DocumentIngestionSource, Tenant } from '../types';
+import { sameCnpj } from '../utils/cnpj';
 
 export const channels = ['TELEGRAM','WHATSAPP','PORTAL','API','TMS','SEFAZ'] as const;
 export interface Contact {
@@ -24,4 +25,9 @@ export function telegramEnvironment():TelegramEnvironment {
 export function telegramTenantEligible(t:Tenant, ambiente=telegramEnvironment()) {
   return t.role==='TRANSPORTADOR' && t.status==='ATIVO' && !!t.conta_ativada &&
     t.ambiente===ambiente && allowed(t.id,'TELEGRAM');
+}
+
+// Exact principal or explicitly active additional registration; never infer by root.
+export function matchesTelegramCompany(t:Tenant,cnpj:string){
+  return sameCnpj(t.cnpj,cnpj)||dbStore.tenantCnpjsAdicionais.some(c=>c.tenant_id===t.id&&c.status==='ATIVO'&&sameCnpj(c.cnpj,cnpj));
 }

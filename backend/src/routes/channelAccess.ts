@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { dbStore as db } from '../services/dbStore';
-import { channels, allowed, telegramTenantEligible } from '../services/channelAccess';
-import { sameCnpj } from '../utils/cnpj';
+import { channels, allowed, telegramTenantEligible, matchesTelegramCompany } from '../services/channelAccess';
 import { normalizePhone } from '../services/whatsappMessageService';
 import { authMiddleware, AuthenticatedRequest, backofficeAuthMiddleware, BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 
@@ -90,7 +89,7 @@ channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (re
     if(!request)return conflict();
     if(action==='approve'){
       const company=companies.get(tenant);
-      if(!company||!sameCnpj(company.cnpj,request.cnpj)||!telegramTenantEligible(company,'teste'))return conflict();
+      if(!company||!matchesTelegramCompany(company,request.cnpj)||!telegramTenantEligible(company,'teste'))return conflict();
       const existing=db.botContacts.filter(c=>c.tenant===company.id&&c.phone===request.phone&&['ATIVO','PENDENTE'].includes(c.status));
       if(existing.length>1||existing.some(c=>c.chat && c.chat!==request.chat))return conflict();
       const contact=existing[0];
@@ -119,7 +118,7 @@ channelRouter.post('/admin/test-lab/bot-contacts', backofficeAuthMiddleware, (re
     return {id,tenant,name,phone,updated,company:t.razao_social,cnpj:t.cnpj,enabled:telegramTenantEligible(t,'teste'),kind:'link' as const};
   });
   const requests=analyses.filter(r=>r.status==='PENDENTE').map(({id,name,phone,updated,cnpj})=>{
-    const candidates=[...companies.values()].filter(t=>sameCnpj(t.cnpj,cnpj)&&telegramTenantEligible(t,'teste'))
+    const candidates=[...companies.values()].filter(t=>matchesTelegramCompany(t,cnpj)&&telegramTenantEligible(t,'teste'))
       .map(t=>({id:t.id,company:t.razao_social,cnpj:t.cnpj}));
     return {id,tenant:'',name,phone,updated,company:'Cadastro em análise',cnpj,enabled:candidates.length>0,kind:'analysis' as const,candidates};
   });

@@ -20,7 +20,7 @@ export function validateInsurerTask(c,t){
 }
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const heading=(p,name)=>p.getByRole('heading',{name,exact:true});
-const field=(p,label)=>p.getByLabel(label,{exact:true});
+const field=(p,label)=>p.getByLabel(new RegExp('^'+label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:\\s|$)','i'));
 const br=iso=>iso.split('-').reverse().join('/');
 async function go(p,origin,path){
   const r=await p.goto(origin+path,{waitUntil:'domcontentloaded'});
@@ -59,14 +59,28 @@ async function policyFields(p,x,ramo){
   await field(p,'Início de Vigência').fill(br(x.start));
   await field(p,'Fim de Vigência').fill(br(x.end));
 }
+export async function wizardIdentification(p,t){
+  try{
+    await button(p,'Continuar sem documento').click();
+  }catch{throw error('insurer_import_entry')}
+  try{
+    const input=p.getByLabel(/CNPJ ou CPF do segurado/i).or(p.getByPlaceholder('00.000.000/0000-00',{exact:true})).first();
+    await input.waitFor({state:'visible'});
+    await input.fill(t.fixture.cnpj);
+    // Controlled/masked fields can re-render asynchronously. Confirm the value before advancing.
+    if((await input.inputValue()).replace(/\D/g,'')!==t.fixture.cnpj)throw error('insurer_cnpj_input');
+  }catch{throw error('insurer_cnpj_input')}
+  try{
+    await button(p,'Continuar').click();
+    await field(p,'Razão Social').waitFor({state:'visible'});
+  }catch{throw error('insurer_cnpj_next')}
+}
 async function wizard(p,origin,t){
   await ficha(p,origin,t.anchor);
   let stage='insurer_identification';
   try{
     await go(p,origin,'/segurados/novo');
-    await button(p,'Continuar sem documento').click();
-    await field(p,'CNPJ ou CPF do segurado').fill(t.fixture.cnpj);
-    await button(p,'Continuar').click();
+    await wizardIdentification(p,t);
     stage='insurer_company';
     await field(p,'Razão Social').fill(t.fixture.name);
     await field(p,'Nome Fantasia').fill('');
