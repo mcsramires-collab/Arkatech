@@ -89,6 +89,8 @@ export interface Tenant {
   cep?: string;
   // Ativação de conta (Termo de Uso) — só relevante para role = TRANSPORTADOR
   conta_ativada?: boolean;
+  // Registro do administrador inicial; impede que reparos legados desfaçam alterações posteriores.
+  initial_account_admin_id?: string;
 }
 
 export interface Insurer {

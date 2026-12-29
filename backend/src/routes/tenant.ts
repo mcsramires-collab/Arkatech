@@ -1,3 +1,4 @@
+import { initializeFirstAccountAdmin, isFirstAccountUser } from '../services/backofficeProfileService';
 import { allowed } from '../services/channelAccess';
 import { Router, Response } from 'express';
 import multer from 'multer';
@@ -163,7 +164,7 @@ router.post('/activation/:token/definir-senha', async (req, res) => {
   }
 
   const tenant = dbStore.tenants.find((t) => t.id === activation.tenant_id);
-  if (!tenant) {
+  if (!tenant || tenant.role !== 'TRANSPORTADOR') {
     return res.status(404).json({ status: 'erro', mensagem: 'Cliente não encontrado.' });
   }
 
@@ -176,16 +177,19 @@ router.post('/activation/:token/definir-senha', async (req, res) => {
 
   // Evita duplicar caso, por algum motivo, já exista um TenantUser com esse e-mail neste tenant
   // (ex: alguém criou manualmente via POST /tenant/users antes da pessoa aceitar o convite).
+  const passwordHash = await bcrypt.hash(senha, 10);
+  if (activation.aceite || Date.parse(activation.expira_em) <= Date.now()) {
+    return res.status(400).json({status:'erro', mensagem:'Convite inválido ou já utilizado.'});
+  }
   let user = dbStore.tenantUsers.find(
     (u) => u.tenant_id === tenant.id && u.email.trim().toLowerCase() === email
   );
-
-  const passwordHash = await bcrypt.hash(senha, 10);
 
   if (user) {
     user.password_hash = passwordHash;
     user.status = 'ATIVO';
   } else {
+    if (!isFirstAccountUser(tenant)) return res.status(409).json({status:'erro', mensagem:'Conta já possui usuários. Solicite convite individual ao administrador.'});
     user = {
       id: uuidv4(),
       tenant_id: tenant.id,
@@ -196,6 +200,7 @@ router.post('/activation/:token/definir-senha', async (req, res) => {
       status: 'ATIVO',
       created_at: new Date().toISOString()
     };
+    if (!initializeFirstAccountAdmin(tenant, user)) return res.status(409).json({status:'erro', mensagem:'Não foi possível inicializar o administrador da conta.'});
     dbStore.tenantUsers.push(user);
   }
 

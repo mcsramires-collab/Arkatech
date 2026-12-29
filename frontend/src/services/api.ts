@@ -39,8 +39,8 @@ export class ApiClient {
     return this.request('/api/v1/auth/backoffice-logout', {method:'POST',headers:{Authorization:'Bearer '+token}});
   }
 
-  static labPhones(token:string, selected?:{id:string;tenant:string;cnpj:string;kind?:'link'|'analysis'}, action:'approve'|'reject'='approve') {
-    const body=selected ? {action,id:selected.id,tenant:selected.tenant,cnpj:selected.cnpj,...(selected.kind==='analysis'?{kind:'analysis'}:{})} : {action:'list'};
+  static labPhones(token:string, selected?:{id:string;tenant:string;cnpj:string;kind?:'link'|'analysis'|'management'}, action:'approve'|'reject'='approve') {
+    const body=selected ? {action,id:selected.id,tenant:selected.tenant,cnpj:selected.cnpj,...(selected.kind&&selected.kind!=='link'?{kind:selected.kind}:{})} : {action:'list'};
     return this.request('/api/v1/admin/test-lab/bot-contacts', {
       method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify(body)
     });

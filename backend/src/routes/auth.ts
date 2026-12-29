@@ -8,7 +8,7 @@ import { getJwtSecret } from '../utils/jwtSecret';
 import { getPortalSessionVersion } from '../utils/portalSessionVersion';
 import { hashClientSecret, verifyClientSecret } from '../utils/clientCredentials';
 import { backofficeAuthMiddleware, BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
-import { ensureDefaultBackofficeProfile } from '../services/backofficeProfileService';
+import { ensureDefaultBackofficeProfile, initializeFirstAccountAdmin, isFirstAccountUser, repairLegacyFirstAdmin, validBackofficeProfile } from '../services/backofficeProfileService';
 
 const router = Router();
 
@@ -279,37 +279,37 @@ router.post('/backoffice-activation/:token/definir-senha', async (req: Request, 
     return res.status(400).json({ status: 'erro', mensagem: 'Convite sem e-mail associado.' });
   }
 
-  const defaultProfile = ensureDefaultBackofficeProfile(tenant);
-  if (!defaultProfile) {
-    return res.status(409).json({
-      status: 'erro',
-      mensagem:
-        'O cadastro de backoffice ainda não está vinculado corretamente à seguradora/corretora.'
-    });
-  }
-
   const passwordHash = await bcrypt.hash(senha, 10);
+  if (activation.aceite || Date.parse(activation.expira_em) <= Date.now()) {
+    return res.status(400).json({status:'erro', mensagem:'Convite inválido ou já utilizado.'});
+  }
   let user = dbStore.tenantUsers.find(
     (item) => item.tenant_id === tenant.id && item.email.trim().toLowerCase() === email
   );
 
   if (user) {
+    // Convites posteriores não redefinem as permissões de usuários existentes.
+    const profile = validBackofficeProfile(tenant, user.rbac_profile_id);
+    if (!profile && !user.is_admin_da_conta) {
+      return res.status(409).json({status:'erro', mensagem:'Perfil indisponível. Solicite a regularização do acesso ao administrador.'});
+    }
+    if (!profile) {
+      const adminProfile = ensureDefaultBackofficeProfile(tenant);
+      if (!adminProfile) return res.status(409).json({status:'erro', mensagem:'Empresa sem vínculo de gestão válido.'});
+      user.rbac_profile_id = adminProfile.id;
+    }
     user.password_hash = passwordHash;
     user.status = 'ATIVO';
-    user.is_admin_da_conta = true;
-    user.rbac_profile_id = defaultProfile.id;
+    repairLegacyFirstAdmin(tenant, user);
   } else {
-    user = {
-      id: uuidv4(),
-      tenant_id: tenant.id,
-      nome,
-      email,
-      password_hash: passwordHash,
-      rbac_profile_id: defaultProfile.id,
-      is_admin_da_conta: true,
-      status: 'ATIVO',
-      created_at: new Date().toISOString()
-    };
+    if (!isFirstAccountUser(tenant)) {
+      return res.status(409).json({status:'erro', mensagem:'Conta já possui usuários. Solicite um convite individual ao administrador da empresa.'});
+    }
+    user = {id:uuidv4(), tenant_id:tenant.id, nome, email, password_hash:passwordHash,
+      status:'ATIVO', created_at:new Date().toISOString()};
+    if (!initializeFirstAccountAdmin(tenant, user)) {
+      return res.status(409).json({status:'erro', mensagem:'Empresa ainda não está vinculada corretamente à seguradora/corretora.'});
+    }
     dbStore.tenantUsers.push(user);
   }
 
@@ -428,21 +428,23 @@ router.post('/backoffice-login', async (req: Request, res: Response) => {
     const tenant = dbStore.tenants.find((t) => t.id === candidato.tenant_id);
     if (!tenant || (tenant.role !== 'SEGURADORA' && tenant.role !== 'CORRETORA')) continue;
     // eslint-disable-next-line no-await-in-loop
-    if (!(await bcrypt.compare(senha, candidato.password_hash))) continue;
+    const hash = candidato.password_hash;
+    if (!(await bcrypt.compare(senha, hash)) || candidato.password_hash !== hash ||
+        candidato.status !== 'ATIVO' || !dbStore.tenantUsers.includes(candidato) ||
+        candidato.email.trim().toLowerCase() !== emailNormalizado) continue;
 
     const isSeguradora = tenant.role === 'SEGURADORA';
     const insurer = isSeguradora ? dbStore.insurers.find((i) => i.tenant_id === tenant.id) : undefined;
     const broker = !isSeguradora ? dbStore.brokers.find((b) => b.tenant_id === tenant.id) : undefined;
 
-    // Backfill de contas criadas antes do onboarding RBAC automático. Sem isso, usuários legados
-    // conseguem autenticar mas recebem 403 em todas as rotas /admin ou /broker.
-    if (!candidato.rbac_profile_id) {
-      const profile = ensureDefaultBackofficeProfile(tenant);
+    repairLegacyFirstAdmin(tenant, candidato);
+    if (!validBackofficeProfile(tenant, candidato.rbac_profile_id)) {
+      // Só administradores já designados podem recuperar um perfil administrativo ausente.
+      const profile = candidato.is_admin_da_conta ? ensureDefaultBackofficeProfile(tenant) : undefined;
       if (!profile) {
         return res.status(409).json({
-          status: 'erro',
-          codigo: 'BACKOFFICE_OWNER_NOT_LINKED',
-          mensagem: 'Esta empresa ainda não está vinculada corretamente ao cadastro de seguradora/corretora.'
+          status:'erro', codigo:'BACKOFFICE_OWNER_NOT_LINKED',
+          mensagem:'Perfil de acesso indisponível. Solicite regularização ao administrador da empresa.'
         });
       }
       candidato.rbac_profile_id = profile.id;

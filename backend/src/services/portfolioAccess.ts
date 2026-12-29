@@ -26,7 +26,9 @@ export function has(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=f
 export function requireAccess(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=false){if(!has(a,key,edit))deny()}
 // Account administrators are explicitly marked by backoffice onboarding/internal ADM.
 // Grant this authority only for the company's Telegram links, not for other RBAC modules.
-export function canManageTelegramLinks(a:PortfolioActor){return a.user.is_admin_da_conta===true||has(a,'usuarios',true)}
+export function canManageTelegramLinks(a:PortfolioActor){
+  return a.user.is_admin_da_conta===true||has(a,'usuarios',true);
+}
 export function telegramLinkAdminCount(a:PortfolioActor){
   return db.tenantUsers.filter(u=>u.tenant_id===a.tenant.id&&u.status==='ATIVO').filter(u=>{
     try{return canManageTelegramLinks(actorFor(u.id,a.tenant.id))}catch{return false}
@@ -115,7 +117,11 @@ export function consumeCode(code:string,cnpj:string|undefined,chat:number,phone:
 export function decideLink(a:PortfolioActor,id:string,action:'approve'|'reject'|'revoke'){
   const l=db.portfolioLinks.find(l=>l.id===id&&linkScope(l,a));
   if(!l)throw new PortfolioError(404,'Vínculo não encontrado nesta empresa.');
-  if((action!=='revoke'||l.userId!==a.user.id)&&!canManageTelegramLinks(a))throw new PortfolioError(403,'Apenas o administrador da conta ou um perfil com edição de usuários pode aprovar, recusar ou revogar vínculos de terceiros.');
+  if((action!=='revoke'||l.userId!==a.user.id)&&!canManageTelegramLinks(a))throw new PortfolioError(403,'Apenas o administrador da conta, um perfil com edição de usuários pode gerenciar estes vínculos.');
+  return applyLinkDecision(a,l,action,a.user.id);
+}
+// Common validation and persistence for portal and laboratory; never fake the target's RBAC.
+function applyLinkDecision(a:PortfolioActor,l:PortfolioLink,action:'approve'|'reject'|'revoke',operatorId:string){
   if(action==='approve'){
     if(!botEnabled(a))throw new PortfolioError(403,'Canal Telegram indisponível para esta empresa ou ambiente.');
     if(l.status!=='PENDENTE'&&l.status!=='ATIVO')throw new PortfolioError(409,'O pedido não está mais pendente. Atualize a lista.');
@@ -129,7 +135,42 @@ export function decideLink(a:PortfolioActor,id:string,action:'approve'|'reject'|
   }else if(action==='reject'&&l.status==='PENDENTE')l.status='RECUSADO';
   else if(action==='revoke'&&activeStatus(l))l.status='REVOGADO';
   else throw new PortfolioError(409,'Situação do vínculo alterada. Atualize a lista.');
-  delete l.codeHash;delete l.expires;l.by=a.user.id;l.updated=new Date().toISOString();l.notify=!!l.chat;db.persist();return l.status;
+  delete l.codeHash;delete l.expires;l.by=operatorId;l.updated=new Date().toISOString();l.notify=!!l.chat;db.persist();return l.status;
+}
+
+function assertLabAdm(operatorId:string){
+  if(telegramEnvironment()!=='teste'||!db.internalUsers.some(u=>u.id===operatorId&&u.role==='ADM'&&u.status==='ATIVO'))throw new PortfolioError(403,'Acesso reservado ao ADM interno em homologação.');
+}
+function labTarget(l:PortfolioLink){
+  if(l.env!=='teste'||l.status!=='PENDENTE'||!validChat(l.chat)||!validPhone(l.phone))throw new PortfolioError(409,'Pedido não está pendente ou contato não confirmado. Atualize a lista.');
+  const tenant=db.tenants.find(t=>t.id===l.tenantId&&t.ambiente==='teste'&&(t.role==='CORRETORA'||t.role==='SEGURADORA'));
+  if(!tenant)throw new PortfolioError(409,'Empresa de gestão não localizada em homologação.');
+  let target:PortfolioActor;try{target=actorFor(l.userId,tenant.id)}catch{throw new PortfolioError(409,'Usuário inativo ou sem perfil válido. Revise o cadastro antes de aprovar.');}
+  if(!botEnabled(target))throw new PortfolioError(409,'Canal Telegram bloqueado ou indisponível para esta empresa.');
+  return target;
+}
+export function listLabPortfolioLinks(operatorId:string){
+  assertLabAdm(operatorId);
+  return db.portfolioLinks.filter(l=>l.env==='teste'&&l.status==='PENDENTE').flatMap(l=>{
+    const company=db.tenants.find(t=>t.id===l.tenantId&&t.ambiente==='teste'&&(t.role==='CORRETORA'||t.role==='SEGURADORA'));
+    if(!company)return [];
+    const user=db.tenantUsers.find(u=>u.id===l.userId&&u.tenant_id===company.id);
+    let enabled=false,blockReason='',adminCount:number|undefined;
+    try{const target=labTarget(l);enabled=true;adminCount=telegramLinkAdminCount(target);}catch(e){blockReason=e instanceof PortfolioError?e.message:'Cadastro indisponível.';}
+    return [{id:l.id,tenant:company.id,name:user?.nome||'Usuário indisponível',email:user?.email,phone:l.phone||'',company:company.razao_social,cnpj:company.cnpj,updated:l.updated,role:company.role,kind:'management' as const,enabled,adminCount,blockReason}];
+  });
+}
+export function decideLabPortfolioLink(operatorId:string,scope:{id:unknown;tenant:unknown;cnpj:unknown},action:'approve'|'reject'){
+  assertLabAdm(operatorId);
+  const l=db.portfolioLinks.find(l=>l.id===scope.id&&l.tenantId===scope.tenant&&l.env==='teste'&&l.status==='PENDENTE');
+  const company=l&&db.tenants.find(t=>t.id===l.tenantId&&t.cnpj===scope.cnpj&&t.ambiente==='teste'&&(t.role==='CORRETORA'||t.role==='SEGURADORA'));
+  if(!l||!company)throw new PortfolioError(409,'Pedido alterado, empresa incorreta ou fora de homologação. Atualize a lista.');
+  // Reject can still close a stale/blocked request, without granting any access.
+  if(action==='reject'){
+    l.status='RECUSADO';delete l.codeHash;delete l.expires;l.by=operatorId;l.updated=new Date().toISOString();l.notify=validChat(l.chat);db.persist();return {link_status:l.status};
+  }
+  const target=labTarget(l);
+  return {link_status:applyLinkDecision(target,l,'approve',operatorId)};
 }
 export function linksForChat(chat:number){
   return db.portfolioLinks.filter(l=>l.chat===chat&&l.env===telegramEnvironment()&&l.status==='ATIVO').flatMap(l=>{

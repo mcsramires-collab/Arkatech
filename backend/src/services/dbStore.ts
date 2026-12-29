@@ -1210,7 +1210,11 @@ class DBStore {
       created_at: new Date().toISOString()
     };
 
-    this.rbacProfiles = [perfilAgenteSuporte, perfilAdminSeguradora, perfilAnalistaCorretora];
+    const perfilAdminCorretora: RbacProfile = {
+      ...perfilAnalistaCorretora, id: uuidv4(), nome_perfil: 'Administrador da Corretora',
+      permissions: {...perfilAdminSeguradora.permissions, delegacao_corretora: 'sem_acesso'}
+    };
+    this.rbacProfiles = [perfilAgenteSuporte, perfilAdminSeguradora, perfilAnalistaCorretora, perfilAdminCorretora];
 
     // 8. Usuários dentro de cada tenant (login individual)
     this.tenantUsers = [
@@ -1221,6 +1225,7 @@ class DBStore {
         email: 'carla.mendes@portoseguro-teste.com.br',
         password_hash: 'hash_dev',
         rbac_profile_id: perfilAdminSeguradora.id,
+        is_admin_da_conta: true,
         status: 'ATIVO',
         created_at: new Date().toISOString()
       },
@@ -1230,7 +1235,8 @@ class DBStore {
         nome: 'Ricardo Souza',
         email: 'ricardo.souza@arckatechcorretora.com.br',
         password_hash: 'hash_dev',
-        rbac_profile_id: perfilAnalistaCorretora.id,
+        rbac_profile_id: perfilAdminCorretora.id,
+        is_admin_da_conta: true,
         status: 'ATIVO',
         created_at: new Date().toISOString()
       },
@@ -1255,6 +1261,11 @@ class DBStore {
         created_at: new Date().toISOString()
       }
     ];
+
+    for (const user of this.tenantUsers) {
+      const tenant = this.tenants.find(t => t.id === user.tenant_id);
+      if (tenant && user.is_admin_da_conta && !tenant.initial_account_admin_id) tenant.initial_account_admin_id = user.id;
+    }
 
     // 9. Catálogo global de Coberturas Adicionais (templates pré-existentes)
     this.insurerCoverageTemplates = ['Container', 'Acessórios', 'Avarias', 'Frete'].map((titulo) => ({
