@@ -47,8 +47,8 @@ async function send(chat_id:number,reply:string,notification=false){
     await api('sendMessage',{chat_id,text:messageHtml(chunk),parse_mode:'HTML',protect_content:true,reply_markup});
   }
 }
-export async function sendMiniAppReceipt(chat:number,receipt:string){
-  try{await send(chat,receipt,true)}catch{console.warn('[Telegram] Não foi possível entregar o retorno da Mini App no chat.')}
+export async function sendMiniAppReceipt(chat:number,receipt:string,withMenu=false){
+  try{await send(chat,receipt,!withMenu)}catch{console.warn('[Telegram] Não foi possível entregar o retorno da Mini App no chat.')}
 }
 export function privateSender(m:Message){
   return m.chat.type==='private' && !!m.from && !m.from.is_bot && m.chat.id===m.from.id &&
@@ -221,4 +221,5 @@ export async function pollOnce(){
     db.persist();
   }
 }
+
 

@@ -87,3 +87,68 @@ test('distinct Mini App links and portfolio script syntax',()=>{
  expect(js).toBeTruthy();expect(()=>new Script(js!)).not.toThrow();
  }finally{process.env=saved}
 });
+
+import {batchMiniAppPage} from '../routes/telegramBatchMiniAppPage';
+import {openBatchApp,addBatchApp,confirmBatchApp,resetBatchApp,handle,buttonsFor} from './botFlow';
+import {MockGeneratorService} from './mockGenerator';
+test('Mini App de lote reutiliza a ficha do chat, distingue destinos, exige revisão OCR e consome uma única vez',async()=>{
+ await db.runTestLabEphemeral(()=>{
+  const saved={...process.env};process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_ENV='teste';process.env.TELEGRAM_MINI_APP_ENABLED='true';
+  try{
+   const chat=19731,base={chat,name:'Ana',ref:'mini-batch'};
+   db.tenants=[{id:'B',cnpj:'11111111000111',razao_social:'B',ambiente:'teste',role:'TRANSPORTADOR',status:'ATIVO',conta_ativada:true} as Tenant];
+   db.policies=[{id:'pB',tenant_id:'B',ramo:'RCTRC',numero_apolice:'T',status:'ATIVA',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',insurer_id:'i',broker_id:'b'} as Policy];
+   db.botContacts=[{tenant:'B',id:'mini-batch-link',name:'Ana',phone:'5511999998888',status:'ATIVO',chat,updated:''}];
+   db.channelBlocks=[];db.fiscalDocuments=[];db.averbacoes=[];db.documentRules=[];db.policyRules=[];db.insurerCoverages=[];db.policyBusinessSettings=[];db.policyTitularityRules=[];
+   const mk=(n:number,tipoDoc:'CTE'|'NFE',reviewRequired=false)=>({filename:n+'.xml',ref:String(n),reviewRequired,content:MockGeneratorService.generateMockXML({tenantId:'B',tipoDoc,documentNumber:n,tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-28T12:00:00Z'})});
+   handle({...base,phone:'11999998888'});
+   expect(buttonsFor(chat)?.inline_keyboard.flat().some(x=>'web_app' in x&&x.web_app?.url.includes('view=batch'))).toBe(true);
+   handle({...base,text:'/lote'});
+   handle({...base,documents:{items:[mk(901,'CTE'),mk(902,'NFE')],issues:['invalido.pdf: dados insuficientes']}});
+   const a=openBatchApp(chat);if(a.phase!=='preview')throw Error('expected preview');
+   expect(a.items).toHaveLength(2);expect(a.items[0].destinations).toHaveLength(1);
+   // For this transport branch, NFE may or may not resolve depending on the configured rules;
+   // the explicit selection below must not send the second document.
+   expect(()=>openBatchApp(chat+1)).toThrow();
+   const b=addBatchApp(chat,a.revision,{items:[mk(903,'CTE',true)],issues:[]});if(b.phase!=='preview')throw Error('expected preview');
+   expect(b.items).toHaveLength(3);expect(b.issues).toHaveLength(1);expect(db.fiscalDocuments).toHaveLength(0);
+   expect(()=>confirmBatchApp(chat,a.revision,[{index:0,destinations:['B']}])).toThrow();
+   expect(()=>confirmBatchApp(chat,b.revision,[{index:0,destinations:['foreign']}])).toThrow();
+   expect(()=>confirmBatchApp(chat,b.revision,[{index:2,destinations:['B']}])).toThrow('OCR');
+   expect(db.fiscalDocuments).toHaveLength(0);
+   const result=confirmBatchApp(chat,b.revision,[{index:0,destinations:['B']},{index:2,destinations:['B'],reviewed:true}]);
+   expect(result.result.items.map(i=>i.status)).toEqual(['AVERBADO','NAO_ENVIADO','AVERBADO']);
+   expect(result.result.items[0].destinations[0].attempts[0].protocol).toBeTruthy();
+   expect(db.fiscalDocuments).toHaveLength(2);expect(()=>confirmBatchApp(chat,b.revision,[{index:0,destinations:['B']}])).toThrow();
+   expect(openBatchApp(chat)).toMatchObject({phase:'result',result:{id:result.result.id}});
+   const next=resetBatchApp(chat,result.result.id);expect(next).toMatchObject({phase:'preview',items:[]});
+   db.botContacts[0].status='REVOGADO';expect(()=>openBatchApp(chat)).toThrow();
+  }finally{process.env=saved}
+ })
+});
+test('página de lote possui script válido, sem consulta ou dados do chat no HTML',()=>{
+ const html=batchMiniAppPage('fake');
+ const js=html.match(/<script nonce="fake">([\s\S]*?)<\/script>/)?.[1];
+ expect(js).toBeTruthy();expect(()=>new Script(js!)).not.toThrow();
+ expect(html).toContain('Selecionar arquivos fiscais');expect(html).toContain('Não enviados');
+});
+test('HTTP de upload do lote exige assinatura antes de ler o arquivo e usa a revisão compartilhada',async()=>{
+ await db.runTestLabEphemeral(async()=>{
+  const saved={...process.env};process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_BOT_TOKEN='123:fake-local-test';process.env.TELEGRAM_ENV='teste';process.env.TELEGRAM_MINI_APP_ENABLED='true';
+  const chat=19732;
+  db.tenants=[{id:'B',cnpj:'11111111000111',razao_social:'B',ambiente:'teste',role:'TRANSPORTADOR',status:'ATIVO',conta_ativada:true} as Tenant];
+  db.policies=[{id:'pB',tenant_id:'B',ramo:'RCTRC',numero_apolice:'T',status:'ATIVA',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',insurer_id:'i',broker_id:'b'} as Policy];
+  db.botContacts=[{tenant:'B',id:'mini-upload-link',name:'Ana',phone:'5511999998888',status:'ATIVO',chat,updated:''}];db.channelBlocks=[];db.fiscalDocuments=[];db.averbacoes=[];
+  const server=express().use('/telegram/app',telegramMiniAppRouter).listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
+  const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/telegram/app';
+  try{
+   const p=openBatchApp(chat);if(p.phase!=='preview')throw Error('expected preview');
+   const initData=signed(chat,Date.now(),process.env.TELEGRAM_BOT_TOKEN!);
+   const xml=MockGeneratorService.generateMockXML({tenantId:'B',tipoDoc:'CTE',documentNumber:904,tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-28T12:00:00Z'});
+   const upload=(signedData:string,revision:string)=>fetch(url+'/batch-upload',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Telegram-Init-Data':signedData,'X-Batch-Revision':revision,'X-Filename':'teste.xml'},body:xml});
+   expect((await upload('invalid',p.revision)).status).toBe(401);
+   const result=await upload(initData,p.revision);expect(result.status).toBe(200);expect((await result.json() as {items:unknown[]}).items).toHaveLength(1);
+   expect((await upload(initData,p.revision)).status).toBe(400);expect(db.fiscalDocuments).toHaveLength(0);
+  }finally{server.closeAllConnections();server.close();process.env=saved}
+ })
+});

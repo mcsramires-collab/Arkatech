@@ -1,5 +1,5 @@
 import { resolveRcvInput } from './rcvInputService';
-import { randomUUID, randomBytes } from 'crypto';
+import { randomUUID, randomBytes, createHash } from 'crypto';
 import { calendar, timeGrid, today, brDay, formatCnpj, monthLabel, type ActionRow } from './telegramPresentation';
 import { dbStore as db } from './dbStore';
 import { telegramEnvironment, telegramTenantEligible, matchesTelegramCompany } from './channelAccess';
@@ -15,11 +15,11 @@ import type { Averbacao, Tenant } from '../types';
 
 type SearchStep={kind:'search';ids:string[];view?:'filters'|'input'|'calendar'|'hours'|'minutes'|'results';mode?:'doc'|'protocol'|'avb';month?:string;day?:string;hour?:string;results?:string[]};
 type BatchItem=TelegramDocument & {ids:string[]};
-type BatchStep={kind:'batch';items:BatchItem[];issues:string[];review?:boolean};
+type BatchStep={kind:'batch';items:BatchItem[];issues:string[];review?:boolean;version?:string};
 type ManualStep={kind:'manual';field:'key'|'value'|'emission';data?:ReturnType<typeof fiscalKey>&{valorCarga?:number}};
 type Step = {kind:'cnpj'} | {kind:'link-choice';cnpj:string;ids:string[];page?:number} | BatchStep | ManualStep | {kind:'confirm';id:string;cnpj:string} | {kind:'analysis';cnpj:string} | {kind:'scope';ids:string[];page?:number} |
   SearchStep | {kind:'choose';ids:string[];xml:string;ref:string;selected?:string[];page?:number};
-type Session={expires:number;phone:string;step?:Step;attempts:number;ui?:{nonce:string;actions:string[]}};
+type Session={expires:number;phone:string;step?:Step;attempts:number;lastBatch?:BatchResult;ui?:{nonce:string;actions:string[]}};
 const sessions=new Map<number,Session>();
 export function expireSessions(){
   for(const [id,s] of sessions) if(s.expires<=Date.now()) sessions.delete(id);
@@ -76,26 +76,29 @@ function destinations(tenants:Tenant[],xml:string){
     return {t,policies};
   }).filter(d=>d.policies.length);
 }
+type AttemptResult={companyId:string;company:string;ramo:string;status:string;code?:string;reason?:string;protocol?:string;averbacao?:string;when?:string;is?:number};
+type DestinationResult={kind:'attempted'|'duplicate'|'unavailable'|'unknown';companyId:string;company:string;person?:string;attempts:AttemptResult[];legacy:string};
+function submitDestination(chat:number,phone:string,xml:string,ref:string,id:string,filename:string,compact:boolean):DestinationResult {
+  const dest=destinations(authorized(chat,phone),xml).find(d=>d.t.id===id);
+  if(!dest)return {kind:'unavailable',companyId:id,company:'Destino indisponível',attempts:[],legacy:'Destino indisponível. Envio cancelado para essa empresa.'};
+  const {t,policies}=dest;
+  const person=db.botContacts.find(c=>c.tenant===id&&c.chat===chat&&c.phone===phone&&c.status==='ATIVO')!;
+  try{
+    const [r]=DocumentIngestionService.processXmlBatch({tenant_id:id,source:'TELEGRAM',app_base_url:process.env.PUBLIC_API_URL||'http://localhost:3000',
+      files:[{filename,xml_content:xml,external_id:'telegram:'+ref+':'+person.id}],policies});
+    const attempts:AttemptResult[]=[];
+    const lines=r.tentativas.map(a=>{
+      const record=db.averbacoes.find(v=>v.id===a.averbacao_id&&v.tenant_id===id&&v.ambiente===t.ambiente);
+      const status=record?.status||(a.status==='erro'?'ERRO':a.status==='pendente'?'PENDENTE_APROVACAO':'INCONCLUSIVO');
+      attempts.push({companyId:id,company:t.razao_social,ramo:a.ramo,status,code:record?.codigo_resposta||a.codigo,reason:status!=='SUCESSO'?(record?.mensagem_resposta||a.mensagem||'').slice(0,400):undefined,protocol:record?.protocolo_interno_averbacao,averbacao:record?.numero_averbacao,when:record?when(record):undefined,is:record?.valor_considerado_averbacao});
+      if(compact)return t.razao_social+' • '+a.ramo+' • '+status+(record?' • IS considerada '+cash(record.valor_considerado_averbacao)+' • Protocolo '+(record.protocolo_interno_averbacao||'—')+' • Averbação '+(record.numero_averbacao||'—')+' • '+when(record)+(status!=='SUCESSO'&&record.mensagem_resposta?' • '+record.mensagem_resposta.slice(0,180):''):' • '+a.codigo);
+      return record?receipt(t,record):companyCard(t)+'\nRamo: '+a.ramo+'\nStatus: '+a.status+'\nCódigo: '+a.codigo;
+    });
+    return {kind:r.duplicate?'duplicate':attempts.length?'attempted':'unknown',companyId:id,company:t.razao_social,person:person.name,attempts:r.duplicate?[]:attempts,legacy:'📋 Retorno do envio\nEnviado por: '+person.name+'\n\n'+(r.duplicate?'⚠️ Documento duplicado — nenhuma nova averbação.\n'+companyCard(t)+'\nConsulte o registro original.':lines.join('\n\n')||company(t)+' • sem confirmação.')};
+  }catch{return {kind:'unknown',companyId:id,company:t.razao_social,person:person.name,attempts:[],legacy:company(t)+' • processamento inconclusivo. Consulte antes de reenviar.'}}
+}
 function submit(chat:number,phone:string,xml:string,ref:string,ids:string[],filename='documento.xml',compact=false){
-  const options=destinations(authorized(chat,phone),xml);
-  const results=ids.map(id=>{
-    const dest=options.find(d=>d.t.id===id);
-    if(!dest)return 'Destino indisponível. Envio cancelado para essa empresa.';
-    const {t,policies}=dest;
-    const person=db.botContacts.find(c=>c.tenant===id && c.chat===chat && c.phone===phone && c.status==='ATIVO')!;
-    try{
-      const [r]=DocumentIngestionService.processXmlBatch({tenant_id:id,source:'TELEGRAM',
-        app_base_url:process.env.PUBLIC_API_URL||'http://localhost:3000',
-        files:[{filename,xml_content:xml,external_id:'telegram:'+ref+':'+person.id}],policies});
-      const lines=r.tentativas.map(a=>{
-        const record=db.averbacoes.find(v=>v.id===a.averbacao_id && v.tenant_id===id && v.ambiente===t.ambiente);
-        if(compact)return t.razao_social+' • '+a.ramo+' • '+(record?.status||a.status)+(record?' • IS considerada '+cash(record.valor_considerado_averbacao)+' • Protocolo '+(record.protocolo_interno_averbacao||'—')+' • Averbação '+(record.numero_averbacao||'—')+' • '+when(record)+(record.status!=='SUCESSO'&&record.mensagem_resposta?' • '+record.mensagem_resposta.slice(0,180):''):' • '+a.codigo);
-        return record?receipt(t,record):companyCard(t)+'\nRamo: '+a.ramo+'\nStatus: '+a.status+'\nCódigo: '+a.codigo;
-      });
-      return '📋 Retorno do envio\nEnviado por: '+person.name+'\n\n'+(r.duplicate?'⚠️ Documento duplicado — nenhuma nova averbação.\n'+companyCard(t)+'\nConsulte o registro original.':lines.join('\n\n')||company(t)+' • sem confirmação.');
-    }catch{return company(t)+' • processamento inconclusivo. Consulte antes de reenviar.'}
-  });
-  return results.join('\n\n');
+ return ids.map(id=>submitDestination(chat,phone,xml,ref,id,filename,compact).legacy).join('\n\n');
 }
 // Shared with the signed Mini App: use precisely the same live channel permissions and engine.
 export function webAppCompanies(chat:number){
@@ -163,17 +166,116 @@ function inputCommand(value:string){
   };
   return Object.prototype.hasOwnProperty.call(labels,key)?labels[key]:value;
 }
-function batchText(b:BatchStep,ts:Tenant[]){
-  const rows=b.items.map((d,i)=>{
-    const doc=XMLParserService.parse(d.content);
-    const names=d.ids.map(id=>ts.find(t=>t.id===id)?.razao_social||'indisponível');
-    return (i+1)+'. '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+cash(doc.valorCarga)+' • '+(names.length?names.join(' / '):'sem destino compatível')+(d.reviewRequired?'\n⚠ OCR — confira chave '+doc.chaveDocumento+' • emitente '+doc.cnpjEmitente+' • emissão '+doc.dataEmissao+'; valor acima precisa de revisão.':'');
+type BatchStatus='AVERBADO'|'PARCIAL'|'PENDENTE'|'RECUSADO'|'DUPLICADO'|'INCONCLUSIVO'|'NAO_ENVIADO';
+type BatchPreviewItem={index:number;filename:string;type:string;number:string;key:string;issuer:string;amount:number;emission?:string;reviewRequired:boolean;destinations:ReturnType<typeof webAppPreview>};
+type BatchResultItem={document:Omit<BatchPreviewItem,'destinations'>;status:BatchStatus;reason?:string;notSelected?:{name:string;cnpj:string}[];destinations:DestinationResult[]};
+type BatchResult={id:string;at:string;environment:string;items:BatchResultItem[];issues:string[];scope:string[]};
+function previewItem(d:BatchItem,index:number,ts:Tenant[]):BatchPreviewItem{
+  const x=XMLParserService.parse(d.content);
+  const targets=destinations(ts,d.content).map(({t,policies})=>({id:t.id,name:t.razao_social,cnpj:t.cnpj,policies:policies.map(p=>({id:p.id,ramo:p.ramo}))}));
+  return {index,filename:d.filename,type:x.tipoDocumento,number:x.numeroDocumento,key:x.chaveDocumento,issuer:x.cnpjEmitente||'',amount:x.valorCarga,emission:x.dataEmissao,reviewRequired:!!d.reviewRequired,destinations:targets};
+}
+function batchSnapshot(b:BatchStep,ts:Tenant[]){
+  b.version??=randomUUID();
+  const items=b.items.map((d,i)=>previewItem(d,i,ts));
+  const revision=createHash('sha256').update(JSON.stringify([b.version,items.map(x=>x.destinations.map(d=>[d.id,d.policies.map(p=>[p.id,p.ramo])]))])).digest('hex');
+  return {revision,items,issues:b.issues,environment:telegramEnvironment()};
+}
+const batchLabels:Record<BatchStatus,string>={AVERBADO:'✅ Averbados',PARCIAL:'⚠️ Resultado parcial',PENDENTE:'⏳ Pendentes',RECUSADO:'❌ Recusados',DUPLICADO:'🔁 Duplicados',INCONCLUSIVO:'⚠️ Inconclusivos',NAO_ENVIADO:'⏭ Não enviados'};
+function classify(results:DestinationResult[]):BatchStatus{
+  const statuses=results.flatMap(r=>r.attempts.map(a=>a.status));
+  const success=statuses.filter(x=>x==='SUCESSO').length;
+  const allAttempted=results.every(r=>r.kind==='attempted');
+  if(success)return allAttempted&&success===statuses.length?'AVERBADO':'PARCIAL';
+  if(results.some(r=>r.kind==='unknown'||r.kind==='unavailable')||statuses.some(x=>!['ERRO','CANCELADO','CANCELADO_NAO_AVERBADO','PENDENTE_APROVACAO','PENDENTE_ENVIO'].includes(x)))return 'INCONCLUSIVO';
+  if(statuses.some(x=>x==='PENDENTE_APROVACAO'||x==='PENDENTE_ENVIO'))return 'PENDENTE';
+  if(results.every(r=>r.kind==='duplicate'))return 'DUPLICADO';
+  return statuses.length?'RECUSADO':'NAO_ENVIADO';
+}
+function executeBatch(chat:number,phone:string,b:BatchStep,ts:Tenant[],selection:Map<number,string[]>):BatchResult{
+  const items=b.items.map((d,i)=>{
+    const {destinations:targets,...document}=previewItem(d,i,ts);
+    const ids=selection.get(i)||[];
+    const notSelected=targets.filter(t=>!ids.includes(t.id)).map(t=>({name:t.name,cnpj:t.cnpj}));
+    if(!ids.length)return {document,status:'NAO_ENVIADO' as const,reason:targets.length?'Não selecionado para envio.':'Sem empresa/apólice compatível.',notSelected,destinations:[]};
+    const results=ids.map(id=>submitDestination(chat,phone,d.content,d.ref,id,d.filename,true));
+    return {document,status:classify(results),notSelected,destinations:results};
   });
-  return '📦 Ficha de envio • '+b.items.length+' documento(s)\n'+rows.join('\n')+
-    (b.issues.length?'\n\n⚠️ Arquivos não incluídos:\n'+b.issues.slice(0,8).join('\n')+(b.issues.length>8?'\n… e mais '+(b.issues.length-8):''):'')+
-    '\n\nAnexe mais arquivos ou confirme. Documentos com múltiplas empresas só seguem para todas se você confirmar essa opção.'+(b.items.some(x=>x.reviewRequired)?'\n⚠ Se algum dado OCR estiver incorreto, cancele e use a ficha manual.':'');
+  return {id:randomUUID(),at:new Date().toISOString(),environment:telegramEnvironment(),items,issues:[...b.issues],scope:ts.map(t=>t.id)};
+}
+function batchSummary(r:BatchResult){
+  return ['📦 Lote concluído • '+r.items.length+' documentos',r.environment==='teste'?'🧪 Homologação — não comprova cobertura real.':'',
+    ...Object.entries(batchLabels).map(([k,label])=>label+': '+r.items.filter(i=>i.status===k).length),r.issues.length?'⚠ Arquivos/linhas não interpretados: '+r.issues.length:''].filter(Boolean).join('\n');
+}
+function batchChatResult(r:BatchResult){
+  if(miniAppUrl('batch'))return batchSummary(r)+'\n\nAbra o resultado do lote para conferir os protocolos, motivos e empresas.';
+  const blocks=Object.entries(batchLabels).flatMap(([k,label])=>{
+    const docs=r.items.filter(i=>i.status===k);if(!docs.length)return [];
+    return [label+' ('+docs.length+')\n'+docs.map(i=>i.document.type+' '+i.document.number+' • '+cash(i.document.amount)+(i.reason?' — '+i.reason:'')+(i.destinations.length?'\n'+i.destinations.map(d=>d.legacy).join('\n'): '')).join('\n\n')];
+  });
+  return batchSummary(r)+'\n\n'+blocks.join('\n\n')+(r.issues.length?'\n\nArquivos não interpretados:\n'+r.issues.slice(0,8).join('\n'):'');
+}
+function batchText(b:BatchStep,ts:Tenant[]){
+  const p=batchSnapshot(b,ts),received=p.items.length;
+  const ready=p.items.filter(i=>i.destinations.length===1&&!i.reviewRequired);
+  const review=p.items.filter(i=>i.destinations.length>0&&(i.reviewRequired||i.destinations.length>1));
+  const skipped=p.items.filter(i=>!i.destinations.length);
+  const group=(name:string,items:BatchPreviewItem[])=>items.length?name+' ('+items.length+')\n'+items.slice().sort((a,b)=>Number(b.reviewRequired)-Number(a.reviewRequired)).slice(0,miniAppUrl('batch')?3:items.length).map(i=>i.type+' '+i.number+' • '+cash(i.amount)+(i.reviewRequired?' • revisar OCR'+(' • chave '+i.key+' • emitente '+i.issuer+' • emissão '+i.emission):'')).join('\n')+(miniAppUrl('batch')&&items.length>3?'\n… e mais '+(items.length-3):''):'';
+  return ['📦 Prévia do lote • '+received+' documento(s)','Nenhum documento foi averbado ainda.',group('✅ Prontos para envio',ready),group('⚠️ Precisam de revisão',review),group('⏭ Sem destino compatível',skipped),p.issues.length?'⚠ Arquivos não interpretados ('+p.issues.length+'):\n'+p.issues.slice(0,8).join('\n'):'','Abra a ficha para revisar ou confirme pelo chat.'].filter(Boolean).join('\n\n');
+}
+function batchSession(chat:number){
+  expireSessions();
+  const phone=verifiedTransportPhone(chat),ts=phone?authorized(chat,phone):[];
+  if(!phone||!ts.length)throw Error('Nenhuma empresa autorizada. Solicite acesso pelo bot.');
+  const s=resumeSession(chat)!;if(s.phone!==phone)throw Error('Vínculo indisponível. Abra o bot novamente.');
+  if(s.step&&s.step.kind!=='batch')throw Error('Conclua ou cancele a operação atual no chat.');
+  s.expires=Date.now()+15*60000;
+  return {s,phone,ts};
+}
+function currentResult(s:Session,ts:Tenant[]){
+  const r=s.lastBatch;
+  if(r&&(r.environment!==telegramEnvironment()||r.scope.some(id=>!ts.some(t=>t.id===id))))delete s.lastBatch;
+  return s.lastBatch;
+}
+export function openBatchApp(chat:number){
+  const {s,ts}=batchSession(chat);
+  if(!s.step){const result=currentResult(s,ts);if(result)return {phase:'result' as const,result};s.step={kind:'batch',items:[],issues:[]}}
+  return {phase:'preview' as const,...batchSnapshot(s.step as BatchStep,ts)};
+}
+export function assertBatchRevision(chat:number,revision:unknown){
+  const {s,ts}=batchSession(chat);
+  if(s.step?.kind!=='batch'||typeof revision!=='string'||batchSnapshot(s.step,ts).revision!==revision)throw Error('Ficha alterada, expirada ou já enviada. Atualize antes de continuar.');
+  return {s,b:s.step,ts};
+}
+export function addBatchApp(chat:number,revision:unknown,incoming:TelegramDocuments){
+  const {s,b,ts}=assertBatchRevision(chat,revision);
+  delete s.ui;addBatch(b,incoming,ts);return openBatchApp(chat);
+}
+export function resetBatchApp(chat:number,revision:unknown){
+  const {s,ts}=batchSession(chat);
+  if(s.step?.kind==='batch')assertBatchRevision(chat,revision);
+  else if(currentResult(s,ts)?.id!==revision)throw Error('Ficha alterada. Atualize antes de continuar.');
+  delete s.lastBatch;delete s.ui;s.step={kind:'batch',items:[],issues:[]};return openBatchApp(chat);
+}
+export function confirmBatchApp(chat:number,revision:unknown,selected:unknown){
+  const {s,b,ts}=assertBatchRevision(chat,revision),preview=batchSnapshot(b,ts);
+  if(!Array.isArray(selected)||!selected.length||selected.length>maxDocuments)throw Error('Selecione os documentos para envio.');
+  const selections=new Map<number,string[]>();let total=0;
+  for(const x of selected){
+    if(!x||!Number.isInteger(x.index)||x.index<0||x.index>=b.items.length||selections.has(x.index)||!Array.isArray(x.destinations)||!x.destinations.length||x.destinations.length>25||new Set(x.destinations).size!==x.destinations.length)throw Error('Selecione destinos válidos por documento.');
+    const item=preview.items[x.index];
+    if(x.destinations.some((id:unknown)=>typeof id!=='string'||!item.destinations.some(d=>d.id===id)))throw Error('Os destinos ou apólices mudaram. Atualize antes de enviar.');
+    if(item.reviewRequired&&x.reviewed!==true)throw Error('Confira os documentos lidos por OCR antes de enviar.');
+    total+=x.destinations.length;if(total>100)throw Error('Selecione até 100 destinos por lote.');
+    selections.set(x.index,x.destinations);
+  }
+  // Consume the single shared chat/app draft before any fiscal operation.
+  s.step=undefined;delete s.ui;delete s.lastBatch;
+  const result=executeBatch(chat,s.phone,b,ts,selections);s.lastBatch=result;
+  return {result,summary:batchSummary(result)};
 }
 function addBatch(b:BatchStep,incoming:TelegramDocuments,ts:Tenant[]){
+  b.version=randomUUID();
   b.issues.push(...incoming.issues);b.issues=b.issues.slice(0,50);
   for(const d of incoming.items){
     if(b.items.length>=maxDocuments||b.items.reduce((n,x)=>n+Buffer.byteLength(x.content),0)+Buffer.byteLength(d.content)>10*1024*1024){b.issues.push('Limite de 25 documentos ou 10 MiB de conteúdo. Envie o restante em outro lote.');break}
@@ -227,24 +329,24 @@ export function handle(input:BotInput):string{
       const companyIds=[...new Set(step.items.flatMap(d=>d.ids))];
       const chosen=input.action.startsWith('batch:company:')?companyIds[Number(input.action.slice(14))]:undefined;
       if(input.action.startsWith('batch:company:')&&!chosen)return batchText(step,ts);
-      s.step=undefined;
-      let skipped=0;const results:string[]=[];
-      for(const d of step.items){
+      const selection=new Map<number,string[]>();
+      step.items.forEach((d,i)=>{
         const ids=chosen?d.ids.filter(id=>id===chosen):d.ids;
-        if(!ids.length||(ids.length>1&&input.action==='batch:unique')){skipped++;results.push('⏭ '+d.filename+' — '+(ids.length?'destino ambíguo':'sem destino selecionado compatível'));continue}
-        try{const doc=XMLParserService.parse(d.content);results.push('📄 '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+d.filename+'\n'+submit(chat,phone,d.content,d.ref,ids,d.filename,true))}catch{results.push('⚠ '+d.filename+' — processamento inconclusivo; consulte antes de reenviar.')}
-      }
-      return finish('📦 Lote concluído • '+step.items.length+' documentos • '+skipped+' não enviados\n'+results.join('\n\n'));
+        if(ids.length&&(ids.length===1||input.action!=='batch:unique'))selection.set(i,ids);
+      });
+      s.step=undefined;delete s.ui;
+      const result=executeBatch(chat,phone,step,ts,selection);s.lastBatch=result;
+      return finish(batchChatResult(result));
     }
     return batchText(step,ts);
   }
   if(input.documents){
     if(!ts.length)return finish('Solicite acesso em /empresa.');
-    const b:BatchStep={kind:'batch',items:[],issues:[]};s.step=b;addBatch(b,input.documents,ts);return batchText(b,ts);
+    const b:BatchStep={kind:'batch',items:[],issues:[]};delete s.lastBatch;s.step=b;addBatch(b,input.documents,ts);return batchText(b,ts);
   }
   if(text==='/lote'){
     if(!ts.length)return finish('Solicite acesso em /empresa.');
-    s.step={kind:'batch',items:[],issues:[]};
+    delete s.lastBatch;s.step={kind:'batch',items:[],issues:[]};
     return '📦 Envio em lote\nAnexe até 25 documentos (XML, PDF, TXT, CSV ou um ZIP). Você pode enviar vários arquivos separadamente. Depois confirme a ficha.';
   }
   if(text==='/manual'){
@@ -459,8 +561,8 @@ function rowsFor(chat:number,s:Session):ActionRow[]{
   const step=s.step,ts=authorized(chat,s.phone);
   if(step?.kind==='batch'){
     const rows:ActionRow[]=[];
-    if(step.items.some(d=>d.ids.length===1))rows.push([['✅ Enviar destinos únicos','batch:unique']]);
-    if(step.items.some(d=>d.ids.length>1))rows.push([['✅ Enviar a todos os destinos compatíveis','batch:all']]);
+    if(step.items.some(d=>d.ids.length===1))rows.push([[step.items.some(d=>d.reviewRequired)?'✅ Conferi OCR e enviar destinos únicos':'✅ Enviar destinos únicos','batch:unique']]);
+    if(step.items.some(d=>d.ids.length>1))rows.push([[step.items.some(d=>d.reviewRequired)?'✅ Conferi OCR e enviar a todos':'✅ Enviar a todos os destinos compatíveis','batch:all']]);
     const companies=[...new Set(step.items.flatMap(d=>d.ids))];
     if(companies.length>1){
       companies.slice(0,12).forEach((id,i)=>{
@@ -525,16 +627,20 @@ export function buttonsFor(chat:number){
   expireSessions();
   const s=sessions.get(chat);if(!s)return undefined;
   const nonce=randomBytes(12).toString('hex'),actions:string[]=[];
-  const web=!s.step&&authorized(chat,s.phone).length>0;
+  const eligible=authorized(chat,s.phone).length>0;
+  const web=!s.step&&eligible;
   const rows=rowsFor(chat,s).map(row=>row.map(([text,action])=>{
-    const url=web&&(action==='/manual'||action==='/consultar')?miniAppUrl(action==='/manual'?'manual':'query'):undefined;
+    const url=web&&(action==='/manual'||action==='/consultar'||action==='/enviar')?miniAppUrl(action==='/manual'?'manual':action==='/consultar'?'query':'batch'):undefined;
+    if(web&&action==='/lote'&&miniAppUrl('batch'))text='📎 Anexar pelo chat';
     if(url)return {text,web_app:{url}};
     const style=action==='Sim'||action==='ui:submit'||text.startsWith('☑️')?'success':
       action==='/cancelar'?'danger':['/consultar','/enviar','ui:date','ui:recent'].includes(action)?'primary':undefined;
     return {text,callback_data:nonce+':'+(actions.push(action)-1),...(style?{style}:{})};
   }));
   s.ui={nonce,actions};
-  return {inline_keyboard:rows};
+  const batchUrl=eligible&&miniAppUrl('batch');
+  const extra=batchUrl&&(s.step?.kind==='batch'||!s.step&&currentResult(s,authorized(chat,s.phone)))?[[{text:s.step?.kind==='batch'?'📋 Abrir conferência do lote':'📊 Ver resultado do lote',web_app:{url:batchUrl}}]]:[];
+  return {inline_keyboard:[...extra,...rows]};
 }
 export function takeButton(chat:number,data:string){
   expireSessions();
