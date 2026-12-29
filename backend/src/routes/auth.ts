@@ -182,6 +182,7 @@ router.post('/portal-login', async (req: Request, res: Response) => {
         tenant_user_id: u.id,
         tenant_user_nome: u.nome,
         portal_session_version: getPortalSessionVersion(u),
+        tenant_access_revision: u.access_revision,
         is_admin_da_conta: Boolean(u.is_admin_da_conta)
       };
       const token = jwt.sign(payload, jwtSecret, { expiresIn: expiresInSeconds });
@@ -458,6 +459,7 @@ router.post('/backoffice-login', async (req: Request, res: Response) => {
       email: candidato.email,
       role: tenant.role,
       rbac_profile_id: candidato.rbac_profile_id,
+      tenant_access_revision: candidato.access_revision,
       tenant_id: tenant.id,
       insurer_id: insurer?.id,
       broker_id: broker?.id,
