@@ -3,7 +3,7 @@ import { dbStore as db } from './dbStore';
 import { sameCnpj } from '../utils/cnpj';
 import { normalizePhone } from './whatsappMessageService';
 import { formatCnpj, brDay, type ActionRow } from './telegramPresentation';
-import { actorForLink, linksForChat, consumeCode, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
+import { actorForLink, linksForChat, consumeCode, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, portfolioTotals, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
 import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, canResendDraftInvite, resendDraftInvite, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
 import type { Policy } from '../types';
 
@@ -42,15 +42,22 @@ function menu(a:PortfolioActor,s:Session){
   return reply('📋 Gestão • '+a.tenant.razao_social+'\nCNPJ: '+formatCnpj(a.tenant.cnpj)+'\nAmbiente: '+a.tenant.ambiente+'\nPerfil: '+a.profile.nome_perfil,[...rows,[['↔ Trocar empresa','home'],['🚚 Transportador','transport']]]);
 }
 const cash=(n?:number)=>Number.isFinite(n)?Number(n).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'—';
+const queryButtons:ActionRow[]=[[['🕘 Recentes','query:recent'],['📊 Resumo dos últimos 30 dias','query:summary']],...back];
+function totalsText(a:PortfolioActor,client:string|undefined,days=30){
+  const to=localDay(new Date()),from=shift(to,1-days);
+  const rows=reportRows(a,{client,from,to}),v=portfolioTotals(rows);
+  return '📊 '+(client?'Resumo do segurado':'Resumo da carteira')+' • '+brDay(from)+' a '+brDay(to)+'\n'+(client?clientById(a,client).name+'\n':'')+
+    'IS averbada (soma por apólice): '+cash(v.insuredValue)+'\nDocumentos distintos: '+v.documents+'\n✅ Averbados: '+v.success+'\n🚫 Cancelados: '+v.cancelled+'\n❌ Recusados: '+v.refused+'\n⏳ Pendentes: '+v.pending+'\nRegistros por apólice: '+v.records+'\nStatus atuais dos registros enviados no período. Um documento pode integrar mais de uma situação quando possui apólices diferentes.';
+}
 function clientScreen(a:PortfolioActor,s:Session,id:string){
   const c=clientById(a,id);s.client=id;s.step='client';
   const rows:ActionRow[]=[];
-  if(has(a,'relatorios'))rows.push([['📊 Relatório CSV','report:client'],['⭐ Monitorar cliente','favorite:new']],[['🔎 Averbações recentes','query:client']]);
+  if(has(a,'relatorios'))rows.push([['📊 Relatório CSV','report:client'],['⭐ Monitorar cliente','favorite:new']],[['🔎 Consultar averbações','query:client']]);
   if(has(a,'clientes',true))rows.push([['Editar cadastro','edit:client']]);
   if(has(a,'apolices')||has(a,'coberturas')){
     for(const p of policies(a).filter(p=>p.tenant_id===id).slice(0,15))rows.push([[p.ramo+' • '+p.numero_apolice,'policy:'+p.id]]);
   }
-  return reply('🏢 Segurado\nEmpresa: '+c.name+'\nCNPJ: '+formatCnpj(c.cnpj)+'\nApólices autorizadas: '+policies(a).filter(p=>p.tenant_id===id).length,[...rows,...back]);
+  return reply('🏢 Segurado\nEmpresa: '+c.name+'\nCNPJ: '+formatCnpj(c.cnpj)+'\nApólices autorizadas: '+policies(a).filter(p=>p.tenant_id===id).length+(has(a,'relatorios')?'\n\n'+totalsText(a,id):''),[...rows,...back]);
 }
 function policyScreen(a:PortfolioActor,s:Session,id:string){
   const p=policies(a).find(p=>p.id===id);if(!p||(!has(a,'apolices')&&!has(a,'coberturas')))throw new PortfolioError(403,'Apólice indisponível.');
@@ -255,12 +262,18 @@ export async function handlePortfolio(input:PortfolioInput):Promise<PortfolioRep
     }
     if(action==='query'||action==='query:client'){
       requireAccess(a,'relatorios');s.step='query';if(action==='query')delete s.client;
-      return reply('🔎 Digite o número do documento, averbação ou protocolo. Use “recentes” para os últimos documentos (até 93 dias).',back);
+      return reply('🔎 Escolha Recentes ou digite o número do documento, averbação ou protocolo (até 93 dias).',queryButtons);
     }
-    if(s.step==='query'&&!action){
+    if(s.step==='query'&&(action==='query:summary'||action==='query:recent'||!action)){
+      if(action==='query:summary')return reply(totalsText(a,s.client),queryButtons);
       const now=localDay(new Date());const all=reportRows(a,{client:s.client,from:shift(now,-92),to:now});
-      const found=text.toLowerCase()==='recentes'?all.slice(0,5):all.filter(r=>[r.numero_documento,r.numero_averbacao,r.protocolo_interno_averbacao].includes(text));
-      return reply(found.length>5?found.length+' resultados. Refine pelo protocolo.':found.length?found.map(r=>'📄 '+(r.numero_documento||'—')+' • '+r.status+'\nProtocolo: '+r.protocolo_interno_averbacao+'\nAverbação: '+(r.numero_averbacao||'—')+'\nData/hora: '+r.timestamp+'\nCódigo: '+r.codigo_resposta).join('\n\n'):'Nenhum registro localizado.',back);
+      const recent=action==='query:recent'||text.toLowerCase()==='recentes';
+      const found=recent?all.slice(0,5):all.filter(r=>[r.numero_documento,r.numero_averbacao,r.protocolo_interno_averbacao].includes(text));
+      const result=found.length>5?found.length+' resultados. Refine pelo protocolo.':found.length?found.map(r=>{
+        const p=policies(a).find(p=>p.id===r.policy_id),c=clientById(a,r.tenant_id);
+        return '📄 '+(r.numero_documento||'—')+' • '+r.status+'\n'+c.name+' • '+(p?.ramo||'—')+'\nValor da carga: '+cash(r.valor_carga)+'\nImportância segurada considerada: '+cash(r.valor_considerado_averbacao)+'\nProtocolo: '+r.protocolo_interno_averbacao+'\nAverbação: '+(r.numero_averbacao||'—')+'\nData/hora: '+r.timestamp+'\nCódigo: '+r.codigo_resposta;
+      }).join('\n\n'):'Nenhum registro localizado.';
+      return reply(result,queryButtons);
     }
     if(action==='favorites'){
       const items=favorites(a);return reply('⭐ Monitoramentos pessoais\n'+(items.length?items.map(f=>clientById(a,f.clientId).name+' • '+f.cadence+' • '+f.metrics.join(', ')).join('\n'):'Nenhuma regra cadastrada.'),[...items.slice(0,15).map(f=>[['Remover '+clientById(a,f.clientId).name+' • '+f.cadence,'unfav:'+f.id]] as ActionRow),[['Selecionar segurado','clients']],...back]);
