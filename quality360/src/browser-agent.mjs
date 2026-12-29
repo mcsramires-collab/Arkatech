@@ -1,6 +1,6 @@
 import {config} from './config.mjs';
 import {performBrowserTask} from './browser-actions.mjs';
-import {BrowserTaskError} from './browser-bridge.mjs';
+import {BrowserTaskError,pngValid} from './browser-bridge.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 const c=config(), token=c.browserWorkerToken, control=c.browserControl;
 if(!c.api||!c.portal||!control||!token||token.length<32){console.error('Configuração do navegador incompleta');process.exit(1);}
@@ -21,10 +21,11 @@ while(!stopping){
     if(task){
       let result;
       try{if(task.portal!==c.portal||task.api!==c.api||(task.kind.startsWith('insurer-')&&task.insurerPortal!==c.insurerPortal))throw new BrowserTaskError('config');const png=await performBrowserTask(c,task);result={id:task.id,status:'ok',png:png.toString('base64')};}
-      catch(e){result={id:task.id,status:'error',code:e instanceof BrowserTaskError?e.code:'navigation'};console.warn('Tarefa não concluída: '+result.code);}
+      catch(e){result={id:task.id,status:'error',code:e instanceof BrowserTaskError?e.code:'navigation'};if(task.kind==='activation'&&pngValid(e?.png))result.png=e.png.toString('base64');console.warn('Tarefa não concluída: '+result.code);}
       // Nunca repita a execução de uma tarefa após falha de conexão.
       await call('complete',result);
     }
   }catch{if(connected)console.warn('Conexão com Quality 360 interrompida.');else console.warn('Aguardando conexão autorizada com Quality 360.');connected=false;}
   if(!stopping)await sleep(2000);
 }
+
