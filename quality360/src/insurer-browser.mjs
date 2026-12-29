@@ -21,6 +21,7 @@ export function validateInsurerTask(c,t){
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const heading=(p,name)=>p.getByRole('heading',{name,exact:true});
 const field=(p,label)=>p.getByLabel(new RegExp('^'+label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:\\s|$)','i'));
+const textField=(p,label)=>p.getByRole('textbox',{name:label,exact:true});
 const br=iso=>iso.split('-').reverse().join('/');
 async function go(p,origin,path){
   const r=await p.goto(origin+path,{waitUntil:'domcontentloaded'});
@@ -59,19 +60,77 @@ async function policyFields(p,x,ramo){
   await field(p,'Início de Vigência').fill(br(x.start));
   await field(p,'Fim de Vigência').fill(br(x.end));
 }
+// The portal is SSR + React: a visible button can precede its click handler,
+// and a masked input can be replaced when the wizard commits its state.
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const normalizedDoc=value=>value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+const formattedCnpj=cnpj=>cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+async function openSection(p,name){
+  const control=p.getByRole('button',{name}).and(p.locator('[aria-expanded]')).filter({visible:true});
+  await control.waitFor({state:'visible'});
+  if(await control.getAttribute('aria-expanded')==='false')await control.click();
+  // Do not click again when already expanded.
+  await control.and(p.locator('[aria-expanded="true"]')).waitFor({state:'visible'});
+  return control.locator('xpath=../..');
+}
+function primaryCnpj(p){
+  // Never use a global placeholder: optional filial/adicional inputs share it.
+  return p.getByLabel(/^CNPJ ou CPF do segurado(?:\s|$)/i)
+    .and(p.locator('input:not([readonly])')).filter({visible:true});
+}
 export async function wizardIdentification(p,t){
+  if(!/^000000\d{8}$/.test(t.fixture?.cnpj||''))throw error('config');
+  const entry=button(p,'Continuar sem documento');
+  const identification=heading(p,'Identificação do segurado');
+  let input=primaryCnpj(p);
   try{
-    await button(p,'Continuar sem documento').click();
+    // Wait for the manual entry or identification (already opened). A lost
+    // pre-hydration click may be repeated only while the entry is still visible.
+    await entry.or(identification).or(input).filter({visible:true}).first().waitFor({state:'visible'});
   }catch{throw error('insurer_import_entry')}
+  for(let attempt=0;attempt<3;attempt++){
+    if(await identification.isVisible()||await input.first().isVisible())break;
+    if(await entry.isVisible())await entry.click({timeout:3000}).catch(()=>{});
+    const arrived=await identification.or(input).filter({visible:true}).first().waitFor({state:'visible',timeout:4000}).then(()=>true,()=>false);
+    if(arrived)break;
+  }
+  if(!await identification.isVisible()&&!await input.first().isVisible())throw error('insurer_import_transition');
   try{
-    const input=p.getByLabel(/CNPJ ou CPF do segurado/i).or(p.getByPlaceholder('00.000.000/0000-00',{exact:true})).first();
-    await input.waitFor({state:'visible'});
-    await input.fill(t.fixture.cnpj);
-    // Controlled/masked fields can re-render asynchronously. Confirm the value before advancing.
-    if((await input.inputValue()).replace(/\D/g,'')!==t.fixture.cnpj)throw error('insurer_cnpj_input');
-  }catch{throw error('insurer_cnpj_input')}
+    if(!await input.first().isVisible()){
+      const block=await openSection(p,/^Identificação do segurado(?:\s|$)/i);
+      input=primaryCnpj(block);
+      // Legacy markup may omit the label association. The placeholder is
+      // acceptable only inside this exact primary identification section.
+      if(!await input.count())input=block.getByPlaceholder('00.000.000/0000-00',{exact:true})
+        .and(p.locator('input:not([readonly])')).filter({visible:true});
+    }
+    await input.waitFor({state:'visible',timeout:10000});
+    if(await input.count()!==1||!await input.isEditable())throw error('insurer_cnpj_missing');
+  }catch{throw error('insurer_cnpj_missing')}
+  const cnpj=t.fixture.cnpj;
+  const next=button(p,'Continuar');
+  let retained=false;
+  // Only retry editing this exact field. Never repeat the final create action.
+  for(const value of [formattedCnpj(cnpj),cnpj,formattedCnpj(cnpj)]){
+    try{
+      await input.fill(value,{timeout:3000});
+      await input.press('Tab',{timeout:3000});
+      // Verify after React's masked-input update and the 700ms lookup debounce.
+      await sleep(850);
+      retained=normalizedDoc(await input.inputValue({timeout:2000}))===cnpj;
+      if(retained)break;
+    }catch{retained=false;}
+  }
+  if(!retained)throw error('insurer_cnpj_value');
+  // The enabled action is evidence that the portal's own state/validation
+  // accepted the value; a raw DOM value alone is insufficient.
   try{
-    await button(p,'Continuar').click();
+    await next.and(p.locator(':enabled')).waitFor({state:'visible',timeout:8000});
+    if(normalizedDoc(await input.inputValue())!==cnpj)throw error('insurer_cnpj_value');
+  }catch(e){throw e instanceof BrowserTaskError?e:error('insurer_cnpj_blocked')}
+  try{
+    await next.click({timeout:5000});
+    await heading(p,'Dados da empresa').waitFor({state:'visible'});
     await field(p,'Razão Social').waitFor({state:'visible'});
   }catch{throw error('insurer_cnpj_next')}
 }
@@ -87,17 +146,19 @@ async function wizard(p,origin,t){
     await button(p,'Continuar').click();
     stage='insurer_contact';
     await field(p,'Nome de quem receberá o treinamento').fill('Quality 360');
-    await field(p,'Telefones / WhatsApp para o treinamento 1').fill('1100000000');
-    await field(p,'E-mails para o treinamento 1').fill(t.fixture.email);
+    await textField(p,'Telefones / WhatsApp para o treinamento 1').fill('1100000000');
+    await textField(p,'E-mails para o treinamento 1').fill(t.fixture.email);
     await button(p,'Continuar').click();
     stage='insurer_policy';
     await heading(p,'Parcerias e Apólices').waitFor({state:'visible'});
+    await openSection(p,/^Cadastro de Apólices(?:\s|$)/i);
     await policyFields(p,t.policy,'RCTR-C');
     stage='insurer_broker';
-    await p.getByRole('button',{name:'Corretora Líder (obrigatória)',exact:true}).click();
-    await p.getByPlaceholder('Buscar por nome ou CNPJ…').fill(t.brokerCnpj);
-    const choice=p.getByRole('button').filter({has:p.getByText(t.brokerCnpj,{exact:true})});
+    const leader=await openSection(p,/^Corretora Líder \(obrigatória\)(?:\s|$)/i);
+    await leader.getByPlaceholder('Buscar por nome ou CNPJ…').fill(t.brokerCnpj);
+    const choice=leader.getByRole('button').filter({has:p.getByText(t.brokerCnpj,{exact:true})});
     await choice.click();
+    await choice.and(p.locator('[aria-pressed="true"]')).waitFor({state:'visible'});
     stage='insurer_confirm';
     await button(p,'Continuar').click();
     await button(p.getByRole('dialog',{name:'Salvar e continuar?'}),'Salvar').click();
@@ -179,3 +240,4 @@ export async function insurerAction(p,c,t){
     case 'insurer-report':return report(p,origin,t);
   }
 }
+
