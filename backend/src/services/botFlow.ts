@@ -9,6 +9,7 @@ import { XMLParserService } from './xmlParser';
 import { ConnectorFiscalService } from './connectorFiscalService';
 import { AverbacaoService } from './averbacao';
 import { DocumentIngestionService } from './ingestion/documentIngestion';
+import { miniAppUrl } from './telegramWebAppAuth';
 import { fiscalKey, validateFiscalContent, maxDocuments, type TelegramDocument, type TelegramDocuments } from './telegramDocuments';
 import type { Averbacao, Tenant } from '../types';
 
@@ -49,6 +50,16 @@ export function selection(input:string,ids:string[],multiple:boolean){
   const items=[...new Set(input.split(',').map(v=>ids[Number(v)-1]))];
   return items.every(Boolean)&&(multiple||items.length===1)?items:[];
 }
+export function verifiedTransportPhone(chat:number){
+  const phones=[...new Set(db.botContacts.filter(c=>c.chat===chat&&['ATIVO','PENDENTE'].includes(c.status)&&db.tenants.some(t=>t.id===c.tenant&&telegramTenantEligible(t))).map(c=>c.phone))];
+  return phones.length===1?phones[0]:undefined;
+}
+function resumeSession(chat:number){
+  const current=sessions.get(chat);if(current)return current;
+  const phone=verifiedTransportPhone(chat);if(!phone)return undefined;
+  const restored:Session={phone,expires:Date.now()+15*60000,attempts:0};sessions.set(chat,restored);return restored;
+}
+export function transportIdle(chat:number){expireSessions();return !sessions.get(chat)?.step}
 function authorized(chat:number,phone:string){
   return db.tenants.filter(t=>telegramTenantEligible(t)&&db.botContacts.some(x=>x.tenant===t.id && x.status==='ATIVO' && x.chat===chat && x.phone===phone));
 }
@@ -85,6 +96,37 @@ function submit(chat:number,phone:string,xml:string,ref:string,ids:string[],file
     }catch{return company(t)+' • processamento inconclusivo. Consulte antes de reenviar.'}
   });
   return results.join('\n\n');
+}
+// Shared with the signed Mini App: use precisely the same live channel permissions and engine.
+export function webAppCompanies(chat:number){
+  const phone=verifiedTransportPhone(chat);
+  return phone?authorized(chat,phone):[];
+}
+export function webAppPreview(chat:number,content:string){
+  validateFiscalContent(content);
+  return destinations(webAppCompanies(chat),content).map(({t,policies})=>({id:t.id,name:t.razao_social,cnpj:t.cnpj,policies:policies.map(p=>({id:p.id,ramo:p.ramo}))}));
+}
+export function webAppSubmit(chat:number,content:string,ref:string,ids:string[]){
+  const phone=verifiedTransportPhone(chat);
+  if(!phone)throw Error('Vínculo indisponível. Solicite autorização novamente.');
+  return submit(chat,phone,content,ref,ids,'ficha-manual.json');
+}
+export function webAppQuery(chat:number,filter:{company?:string;kind:string;value:string}){
+  const companies=webAppCompanies(chat);
+  const scoped=filter.company?companies.filter(t=>t.id===filter.company):companies;
+  if(!scoped.length)throw Error('Empresa indisponível.');
+  let found=visibleRecords(scoped);
+  if(filter.kind==='date'){
+    const m=/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(filter.value);
+    if(!m)throw Error('Selecione uma data válida.');
+    const prefix=m[3]+'/'+m[2]+'/'+m[1]+(m[4]?' '+m[4]+':'+m[5]:'');
+    found=found.filter(a=>when(a).startsWith(prefix));
+  }else{
+    if(!['document','protocol','averbacao'].includes(filter.kind)||!filter.value||filter.value.length>100)throw Error('Informe um identificador válido.');
+    const v=filter.value.trim().toLowerCase(),normalize=(n:string)=>filter.kind==='document'&&/^\d+$/.test(n)?n.replace(/^0+(?=\d)/,''):n;
+    found=found.filter(a=>normalize(String(filter.kind==='document'?a.numero_documento:filter.kind==='protocol'?a.protocolo_interno_averbacao:a.numero_averbacao).toLowerCase())===normalize(v));
+  }
+  return {count:found.length,records:found.length>5?[]:found.map(a=>receipt(scoped.find(t=>t.id===a.tenant_id)!,a))};
 }
 export const menu='📋 Menu principal\nEnvie XML, ZIP, PDF, TXT ou escolha uma opção abaixo.';
 const finish=(message:string)=>message+'\n\n'+menu;
@@ -125,11 +167,11 @@ function batchText(b:BatchStep,ts:Tenant[]){
   const rows=b.items.map((d,i)=>{
     const doc=XMLParserService.parse(d.content);
     const names=d.ids.map(id=>ts.find(t=>t.id===id)?.razao_social||'indisponível');
-    return (i+1)+'. '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+cash(doc.valorCarga)+' • '+(names.length?names.join(' / '):'sem destino compatível');
+    return (i+1)+'. '+doc.tipoDocumento+' '+doc.numeroDocumento+' • '+cash(doc.valorCarga)+' • '+(names.length?names.join(' / '):'sem destino compatível')+(d.reviewRequired?'\n⚠ OCR — confira chave '+doc.chaveDocumento+' • emitente '+doc.cnpjEmitente+' • emissão '+doc.dataEmissao+'; valor acima precisa de revisão.':'');
   });
   return '📦 Ficha de envio • '+b.items.length+' documento(s)\n'+rows.join('\n')+
     (b.issues.length?'\n\n⚠️ Arquivos não incluídos:\n'+b.issues.slice(0,8).join('\n')+(b.issues.length>8?'\n… e mais '+(b.issues.length-8):''):'')+
-    '\n\nAnexe mais arquivos ou confirme. Documentos com múltiplas empresas só seguem para todas se você confirmar essa opção.';
+    '\n\nAnexe mais arquivos ou confirme. Documentos com múltiplas empresas só seguem para todas se você confirmar essa opção.'+(b.items.some(x=>x.reviewRequired)?'\n⚠ Se algum dado OCR estiver incorreto, cancele e use a ficha manual.':'');
 }
 function addBatch(b:BatchStep,incoming:TelegramDocuments,ts:Tenant[]){
   b.issues.push(...incoming.issues);b.issues=b.issues.slice(0,50);
@@ -144,8 +186,11 @@ export interface BotInput {chat:number;name:string;text?:string;phone?:string;xm
 export function handle(input:BotInput):string{
   expireSessions();
   const {chat,ref,xml}=input;
-  const text=input.action||inputCommand((input.text||'').trim());
-  let s=sessions.get(chat);
+  let text=input.action||inputCommand((input.text||'').trim());
+  const original=sessions.get(chat);
+  let s=original||resumeSession(chat);
+  if(!input.action&&/^\/start(?:@[a-z0-9_]+)?$/i.test(text))text='/start';
+  if(!input.action&&!s?.step&&!input.phone&&!xml&&!input.documents&&!text.startsWith('/'))text='/start';
   if(input.phone){
     const phone=normalizePhone(input.phone);
     if(!/^55[1-9]\d\d{8,9}$/.test(phone))return 'Compartilhe seu número brasileiro com DDD.';
@@ -155,6 +200,7 @@ export function handle(input:BotInput):string{
     db.persist();
   }
   if(!s)return 'CONTACT';
+  s.expires=Date.now()+15*60000;
   delete s.ui;
   const {phone,step}=s;
   const ts=authorized(chat,phone);
@@ -199,7 +245,7 @@ export function handle(input:BotInput):string{
   if(text==='/lote'){
     if(!ts.length)return finish('Solicite acesso em /empresa.');
     s.step={kind:'batch',items:[],issues:[]};
-    return '📦 Envio em lote\nAnexe até 25 documentos (XML, PDF textual, TXT, CSV ou um ZIP). Você pode enviar vários arquivos separadamente. Depois confirme a ficha.';
+    return '📦 Envio em lote\nAnexe até 25 documentos (XML, PDF, TXT, CSV ou um ZIP). Você pode enviar vários arquivos separadamente. Depois confirme a ficha.';
   }
   if(text==='/manual'){
     if(!ts.length)return finish('Solicite acesso em /empresa.');
@@ -226,7 +272,7 @@ export function handle(input:BotInput):string{
   if(text==='/empresas'){s.step=undefined;return finish(overview(chat,phone))}
   if(text==='/enviar'){
     s.step=undefined;
-    return finish(ts.length?'Anexe XML, PDF textual, TXT, CSV ou ZIP. Para vários arquivos, use 📦 Enviar lote. Para digitar, use 📝 Averbação manual.':'Solicite um vínculo em /empresa e aguarde a aprovação.');
+    return finish(ts.length?'Anexe XML, PDF, TXT, CSV ou ZIP. Para vários arquivos, use 📦 Enviar lote. Para digitar, use 📝 Averbação manual.':'Solicite um vínculo em /empresa e aguarde a aprovação.');
   }
   if(xml){
     s.step=undefined;
@@ -387,7 +433,7 @@ export function handle(input:BotInput):string{
 }
 export function canReceive(chat:number){
   expireSessions();
-  const s=sessions.get(chat);
+  const s=resumeSession(chat);
   return !!s && authorized(chat,s.phone).length>0;
 }
 
@@ -435,7 +481,7 @@ function rowsFor(chat:number,s:Session):ActionRow[]{
     return [...rows,...cancelRows];
   }
   if(step?.kind==='confirm'||step?.kind==='analysis')return [[['✅ Sim, confirmar','Sim'],['Não, corrigir','Não']],...cancelRows];
-  if(step?.kind==='cnpj')return cancelRows;
+  if(step?.kind==='cnpj')return [[['🏢 Sou seguradora ou corretora','/gestao']],...cancelRows];
   if(step?.kind==='scope'||step?.kind==='choose'){
     const page=step.page||0;
     const rows:ActionRow[]=step.ids.slice(page*8,page*8+8).flatMap<ActionRow>((id,i)=>{
@@ -485,7 +531,10 @@ export function buttonsFor(chat:number){
     return {text,callback_data:nonce+':'+(actions.push(action)-1),...(style?{style}:{})};
   }));
   s.ui={nonce,actions};
-  return {inline_keyboard:rows};
+  const url=miniAppUrl();
+  // A Web App button is available in a private conversation only, on a verified live link.
+  const webRows=url&&!s.step&&authorized(chat,s.phone).length?[[{text:'📋 Abrir ficha e consulta',web_app:{url}}],...rows]:rows;
+  return {inline_keyboard:webRows};
 }
 export function takeButton(chat:number,data:string){
   expireSessions();
@@ -495,4 +544,5 @@ export function takeButton(chat:number,data:string){
   if(action&&action!=='noop')delete s.ui;
   return action;
 }
+
 
