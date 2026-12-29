@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { fiscalKey,validateFiscalContent } from './telegramDocuments';
-import { webAppCompanies,webAppPreview,webAppSubmit,webAppQuery } from './botFlow';
+import { webAppCompanies,webAppPreview,webAppSubmit,webAppQuery,type MiniAppQueryFilter } from './botFlow';
 
 interface Draft {chat:number;content:string;expires:number;destinations:ReturnType<typeof webAppPreview>}
 const drafts=new Map<string,Draft>();
@@ -45,8 +45,12 @@ export function confirmMiniApp(chat:number,ticket:unknown,selected:unknown){
   drafts.delete(ticket);pending.delete(chat);
   return webAppSubmit(chat,d.content,'miniapp:'+ticket,selected);
 }
-export function queryMiniApp(chat:number,filter:unknown){
+export function miniAppQueryFilter(filter:unknown):MiniAppQueryFilter{
   const x=filter as Record<string,unknown>;
   if(!x||typeof x.kind!=='string'||typeof x.value!=='string'||x.value.length>100||(x.company!==undefined&&typeof x.company!=='string'))throw Error('Filtro inválido.');
-  return webAppQuery(chat,{company:x.company as string|undefined,kind:x.kind,value:x.value});
+  return {company:x.company as string|undefined,kind:x.kind,value:x.value};
+}
+export function queryMiniApp(chat:number,filter:unknown,page:unknown=0){
+  if(typeof page!=='number'||!Number.isSafeInteger(page)||page<0)throw Error('Filtro inválido.');
+  return webAppQuery(chat,miniAppQueryFilter(filter),page);
 }
