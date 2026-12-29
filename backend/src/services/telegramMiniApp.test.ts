@@ -51,3 +51,26 @@ test('Ficha valida campos e limita a operação ao vínculo vivo e ao ticket de 
     expect(()=>queryMiniApp(chat,{company:'B',kind:'document',value:'segredo'})).toThrow();
   });
 });
+
+import express from 'express';
+import { AddressInfo } from 'net';
+import {telegramMiniAppRouter} from '../routes/telegramMiniApp';
+test('HTTP Mini App delivers CSP and rejects unsigned or unlinked access before ingestion',async()=>{
+  await db.runTestLabEphemeral(async()=>{
+    const saved={...process.env};
+    process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_BOT_TOKEN='123:fake-local-test';process.env.TELEGRAM_ENV='teste';process.env.TELEGRAM_MINI_APP_ENABLED='true';
+    db.botContacts=[];db.fiscalDocuments=[];
+    const app=express().use('/telegram/app',telegramMiniAppRouter),server=app.listen(0,'127.0.0.1');
+    await new Promise<void>(resolve=>server.once('listening',resolve));
+    const url='http://127.0.0.1:'+(server.address() as AddressInfo).port+'/telegram/app';
+    try{
+      const page=await fetch(url);expect(page.status).toBe(200);expect(page.headers.get('content-security-policy')).toContain("default-src 'none'");expect(await page.text()).toContain('Ficha de averbação');
+      const post=(action:string,body:unknown)=>fetch(url+'/'+action,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+      expect((await post('preview',{initData:'invalid',form})).status).toBe(401);
+      const initData=signed(18840,Date.now(),process.env.TELEGRAM_BOT_TOKEN!);
+      const access=await post('access',{initData});expect(access.status).toBe(200);expect(await access.json()).toEqual({companies:[]});
+      expect((await post('preview',{initData,form})).status).toBe(400);
+      expect(db.fiscalDocuments).toHaveLength(0);
+    }finally{server.closeAllConnections();server.close();process.env=saved}
+  });
+});
