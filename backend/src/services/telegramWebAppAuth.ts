@@ -1,6 +1,6 @@
 import {createHmac,timingSafeEqual} from 'crypto';
 
-export function miniAppUrl(view?:'manual'|'query'|'portfolio',params?:{draft:string;link:string}){
+export function miniAppUrl(view?:'manual'|'query'|'portfolio'|'batch',params?:{draft:string;link:string}){
   if(process.env.TELEGRAM_MINI_APP_ENABLED==='false'||(process.env.TELEGRAM_ENV==='producao'&&process.env.TELEGRAM_MINI_APP_ENABLED!=='true'))return undefined;
   try{
     const url=new URL(process.env.PUBLIC_API_URL||'');
