@@ -179,3 +179,22 @@ test('lote guarda dois arquivos antes da confirmação e revalida vínculo revog
     expect(db.fiscalDocuments).toHaveLength(0);
   });
 });
+
+test('lote de dois CT-es distintos só averba na confirmação e retorna protocolos',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const chat=18713,base={chat,name:'Ana',ref:'batch-ok'};
+    db.tenants=[{id:'B',cnpj:'12345678000190',razao_social:'B',ambiente:'teste',role:'TRANSPORTADOR',status:'ATIVO',conta_ativada:true} as Tenant];
+    db.policies=[{id:'pB',tenant_id:'B',ramo:'RCTRC',numero_apolice:'T',status:'ATIVA',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',insurer_id:'i',broker_id:'b'} as Policy];
+    db.botContacts=[{tenant:'B',id:'contactB',name:'Ana',phone:'5511999998888',status:'ATIVO',chat,updated:''}];
+    db.channelBlocks=[];db.fiscalDocuments=[];db.averbacoes=[];db.documentRules=[];db.policyRules=[];db.insurerCoverages=[];db.policyBusinessSettings=[];db.policyTitularityRules=[];
+    const items=[103,104].map(n=>({filename:n+'.xml',ref:String(n),content:MockGeneratorService.generateMockXML({tenantId:'B',tipoDoc:'CTE',documentNumber:n,tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-28T12:00:00Z'})}));
+    handle({...base,phone:'11999998888'});handle({...base,text:'/lote'});
+    const preview=handle({...base,documents:{items,issues:[]}});
+    expect(preview).toContain('2 documento');expect(db.fiscalDocuments).toHaveLength(0);
+    const result=handle({...base,action:'batch:unique'});
+    expect(result).toContain('Lote concluído');expect(result.match(/SUCESSO/g)).toHaveLength(2);
+    expect(result.match(/Protocolo /g)).toHaveLength(2);
+    expect(db.fiscalDocuments).toHaveLength(2);
+    expect(db.averbacoes).toHaveLength(2);
+  });
+});
