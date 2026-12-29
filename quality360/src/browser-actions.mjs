@@ -38,7 +38,7 @@ export function validateActivationTask(c,t){
   return link;
 }
 async function activationStage(code,fn){
-  try{return await fn();}catch{throw err(code);}
+  try{return await fn();}catch(e){throw e instanceof BrowserTaskError?e:err(code);}
 }
 export async function activationAction(p,c,t){
   const link=validateActivationTask(c,t);
@@ -50,9 +50,13 @@ export async function activationAction(p,c,t){
     await p.getByText('Ativar acesso — '+t.name,{exact:true}).or(p.getByText(t.name,{exact:true})).first().waitFor({state:'visible'});
     await p.getByText(t.email,{exact:true}).first().waitFor({state:'visible'});
   });
+  await activationStage('activation_hydration',async()=>{
+    const form=p.getByTestId('activation-form');
+    if(await form.count())await p.locator('[data-testid=activation-form][data-q360-ready=true]').waitFor({state:'visible'});
+  });
   await activationStage('activation_fields',async()=>{
     await p.getByLabel('Nova senha',{exact:true}).or(p.locator('#senha')).first().fill(t.password);
-    await p.getByLabel('Confirmar senha',{exact:true}).or(p.locator('#confirmacao')).first().fill(t.password);
+    await p.getByLabel('Confirmar senha',{exact:true}).or(p.locator('#confirmarSenha, #confirmacao')).first().fill(t.password);
   });
   await activationStage('activation_terms',async()=>{
     await p.getByText(/Li e aceito o Termo de Uso do Portal do Segurado/i).first().waitFor({state:'visible'});
@@ -63,9 +67,25 @@ export async function activationAction(p,c,t){
   });
   await activationStage('activation_submit',async()=>{
     await p.getByRole('button',{name:/^Definir senha e ativar(?: minha conta)?$/i}).click();
-    await p.waitForURL(u=>u.origin===c.portal&&u.pathname==='/login',{timeout:30000});
+    const atLogin=u=>u.origin===c.portal&&u.pathname==='/login';
+    const outcome=await Promise.any([
+      p.waitForURL(atLogin,{timeout:30000}).then(()=> 'login'),
+      p.getByRole('heading',{name:'Conta ativada!',exact:true}).waitFor({state:'visible',timeout:30000}).then(()=> 'success'),
+      p.getByTestId('activation-error').or(p.getByRole('alert')).first().waitFor({state:'visible',timeout:30000}).then(()=> 'error')
+    ]).catch(()=> 'timeout');
+    if(outcome==='error')throw err('activation_rejected');
+    if(outcome==='timeout')throw err('activation_submit');
+    if(outcome==='success'){
+      // Only navigate directly after the actual UI has confirmed successful activation.
+      const link=p.getByTestId('activation-login-link');
+      if(await link.isVisible())await link.click().catch(()=>{});
+      if(!atLogin(new URL(p.url())))await p.goto(c.portal+'/login',{waitUntil:'domcontentloaded'});
+      if(!atLogin(new URL(p.url())))throw err('activation_login');
+    }
   });
   await activationStage('activation_login',async()=>{
+    const form=p.getByTestId('cargo-login-form');
+    if(await form.count())await p.locator('[data-testid=cargo-login-form][data-q360-ready=true]').waitFor({state:'visible'});
     await p.locator('#email').fill(t.email);
     await p.locator('#senha').fill(t.password);
     await p.getByRole('button',{name:'Entrar',exact:true}).click();
@@ -88,6 +108,7 @@ export async function performBrowserTask(c,task){
   if(budget<1000)throw err('config');
   const browser=await chromium.launch({headless:true,chromiumSandbox:true,timeout:15000}).catch(()=>{throw err('sandbox');});
   const timer=setTimeout(()=>void browser.close().catch(()=>{}),budget);
+  let p;
   try{
     const ctx=await browser.newContext({serviceWorkers:'block',acceptDownloads:false});
     await ctx.route('**/*',r=>{
@@ -95,7 +116,7 @@ export async function performBrowserTask(c,task){
       return [origin,c.api].includes(u.origin)?r.continue():r.abort();
     });
     await ctx.routeWebSocket('**/*',ws=>ws.close());
-    const p=await ctx.newPage();p.setDefaultTimeout(20000);
+    p=await ctx.newPage();p.setDefaultTimeout(20000);
     let evidence=p;
     if(insurer){evidence=await insurerAction(p,c,task);}
     else if(cargo){evidence=await cargoReport(p,origin,task);}
@@ -110,6 +131,13 @@ export async function performBrowserTask(c,task){
     const shot=await evidence.screenshot({mask:[p.locator('input, textarea, [contenteditable]')],maskColor:'#64748b',animations:'disabled',timeout:10000});
     if(!pngValid(shot))throw err('evidence');
     return shot;
-  }catch(e){throw e instanceof BrowserTaskError?e:err('navigation');}
+  }catch(e){
+    const failure=e instanceof BrowserTaskError?e:err('navigation');
+    if(task.kind==='activation'&&p&&p.url().startsWith(origin+'/')){
+      try{const png=await p.screenshot({mask:[p.locator('input, textarea, [contenteditable], [role=alert]')],maskColor:'#64748b',animations:'disabled',timeout:3000});if(pngValid(png))failure.png=png;}catch{}
+    }
+    throw failure;
+  }
   finally{clearTimeout(timer);await browser.close().catch(()=>{});}
 }
+
