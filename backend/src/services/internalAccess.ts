@@ -69,8 +69,16 @@ export function bootstrapAdmin(){
     '[ADM] Administrador inicial configurado. Confira o acesso e a persistência antes de retirar as variáveis.');
 }
 
-export function internalSessionValid(actor:{actor_type:string;user_id:string;credential_version?:string;role:string}){
-  if(actor.actor_type!=='INTERNAL_USER')return true;
+export function internalSessionValid(actor:{actor_type:string;user_id:string;credential_version?:string;role:string;tenant_id?:string;rbac_profile_id?:string;tenant_access_revision?:string}){
+  if(actor.actor_type!=='INTERNAL_USER'){
+    // Sessões pessoais de backoffice emitidas pelo login sempre contêm tenant_id.
+    // JWTs antigos sem tenant_id preservam o contrato legado até migração dos consumidores.
+    if(!actor.tenant_id)return actor.tenant_access_revision===undefined;
+    const user=db.tenantUsers.find(u=>u.id===actor.user_id&&u.tenant_id===actor.tenant_id);
+    const tenant=db.tenants.find(t=>t.id===actor.tenant_id);
+    return !!user&&user.status==='ATIVO'&&!!tenant&&tenant.status==='ATIVO'&&tenant.role===actor.actor_type&&
+      user.rbac_profile_id===actor.rbac_profile_id&&user.access_revision===actor.tenant_access_revision;
+  }
   const u=db.internalUsers.find(u=>u.id===actor.user_id);
   return !!u && u.status==='ATIVO' && u.role===actor.role && !u.temporary_until &&
     u.credential_version===actor.credential_version;
