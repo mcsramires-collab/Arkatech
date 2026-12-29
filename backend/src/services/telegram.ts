@@ -3,6 +3,7 @@ import { deliverPortfolioNotifications, actorForLink, has } from './portfolioAcc
 import { dbStore as db } from './dbStore';
 import { handle, expireSessions, canReceive, buttonsFor, takeButton } from './botFlow';
 import { messageHtml, formatCnpj } from './telegramPresentation';
+import { parseTelegramDocuments, maxFile } from './telegramDocuments';
 import { telegramEnvironment, telegramTenantEligible } from './channelAccess';
 
 interface Message {
@@ -12,7 +13,7 @@ interface Message {
 }
 type Callback={id:string;from:NonNullable<Message['from']>;message?:{chat:Message['chat']};data?:string};
 type Update={update_id:number;message?:Message;callback_query?:Callback};
-const limit=5*1024*1024;
+const limit=maxFile;
 const token=()=>process.env.TELEGRAM_BOT_TOKEN?.trim();
 class TelegramError extends Error {}
 function reason(e:unknown){
@@ -50,10 +51,10 @@ export function privateSender(m:Message){
   return m.chat.type==='private' && !!m.from && !m.from.is_bot && m.chat.id===m.from.id &&
     (!m.contact || (!m.forward_origin && m.contact.user_id===m.from.id));
 }
-async function downloadBytes(d:NonNullable<Message['document']>,ext:'xml'|'pdf'){
+async function downloadBytes(d:NonNullable<Message['document']>,ext:'xml'|'pdf'|'txt'|'csv'|'zip'){
   if(!d.file_name?.toLowerCase().endsWith('.'+ext) || !d.file_size || d.file_size>limit)throw Error('ARQUIVO');
   const f=await api<{file_path:string}>('getFile',{file_id:d.file_id});
-  if(!/^[\w/-]+\.(xml|pdf)$/i.test(f.file_path)||!f.file_path.toLowerCase().endsWith('.'+ext))throw Error('ARQUIVO');
+  if(!/^[\w/-]+\.(xml|pdf|txt|csv|zip)$/i.test(f.file_path)||!f.file_path.toLowerCase().endsWith('.'+ext))throw Error('ARQUIVO');
   const r=await fetch('https://api.telegram.org/file/bot'+token()+'/'+f.file_path,
     {signal:AbortSignal.timeout(15000),redirect:'error'});
   if(!r.ok || !r.body)throw Error('XML');
@@ -118,9 +119,16 @@ async function receive(u:Update){
       return sendPortfolio(chat,await handlePortfolio({chat,text:m.text,phone:m.contact?.phone_number,pdf}));
     }
     if(m.document && !canReceive(chat))return send(chat,'Compartilhe seu contato com /start e aguarde a aprovação do ADM.');
-    reply=handle({chat,name:m.from!.first_name,ref:String(u.update_id),text:m.text,
-      phone:m.contact?.phone_number,xml:m.document?await download(m.document):undefined});
-  }catch{reply='Não foi possível concluir. Confira o XML (até 5 MB) e consulte antes de reenviar.'}
+    const input={chat,name:m.from!.first_name,ref:String(u.update_id),text:m.text,phone:m.contact?.phone_number};
+    if(m.document){
+      const ext=m.document.file_name?.toLowerCase().match(/\.([a-z]+)$/)?.[1];
+      if(ext==='xml')reply=handle({...input,xml:await download(m.document)});
+      else if(ext==='pdf'||ext==='txt'||ext==='csv'||ext==='zip'){
+        const documents=await parseTelegramDocuments(m.document.file_name!,await downloadBytes(m.document,ext),input.ref);
+        reply=handle({...input,documents});
+      }else reply='Formato não suportado. Envie XML, PDF textual, TXT, CSV ou ZIP de até 5 MiB.';
+    }else reply=handle(input);
+  }catch{reply='Não foi possível concluir. Confira o arquivo (XML, PDF textual, TXT, CSV ou ZIP até 5 MiB) e consulte antes de reenviar.'}
   await send(m.chat.id,reply);
 }
 
@@ -161,7 +169,7 @@ export async function pollOnce(){
     try{
       const status=c.status==='ATIVO' && !telegramTenantEligible(t)?'ATIVO, mas canal ou cadastro indisponível':c.status;
       await send(c.chat!,'📬 Atualização do vínculo\nEmpresa: '+t.razao_social+'\nCNPJ: '+formatCnpj(t.cnpj)+'\n'+status+
-        (c.status==='ATIVO' && telegramTenantEligible(t)?'\n✅ Já pode enviar XML. /start':'')+'\nConsulte /empresas.',true);
+        (c.status==='ATIVO' && telegramTenantEligible(t)?'\n✅ Já pode enviar documentos fiscais. /start':'')+'\nConsulte /empresas.',true);
       if(updated===c.updated){c.notify=false;delete c.notifyAttemptAt;db.persist()}
     }catch{
       if(updated===c.updated){c.notifyAttemptAt=Date.now();db.persist()}
@@ -175,7 +183,7 @@ export async function pollOnce(){
       const active=r.status==='ATIVO' && t && telegramTenantEligible(t) &&
         db.botContacts.some(c=>c.tenant===t.id&&c.chat===r.chat&&c.phone===r.phone&&c.status==='ATIVO');
       const text=r.status==='RECUSADO'?'RECUSADO. Consulte o ADM para mais informações.':
-        active?'APROVADO. Vínculo ATIVO. Já pode enviar XML.':'Análise aprovada, mas o vínculo está indisponível.';
+        active?'APROVADO. Vínculo ATIVO. Já pode enviar documentos fiscais.':'Análise aprovada, mas o vínculo está indisponível.';
       await send(r.chat,'Análise de CNPJ\nCNPJ: '+formatCnpj(r.cnpj)+'\n'+text+'\nConsulte /empresas.',true);
       if(updated===r.updated){r.notify=false;delete r.notifyAttemptAt;db.persist()}
     }catch{
