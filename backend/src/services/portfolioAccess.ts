@@ -24,6 +24,15 @@ export function has(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=f
   const v=a.profile.permissions[key];return edit?v==='editar':v==='ver'||v==='editar';
 }
 export function requireAccess(a:PortfolioActor,key:keyof RbacProfile['permissions'],edit=false){if(!has(a,key,edit))deny()}
+// Account administrators are explicitly marked by backoffice onboarding/internal ADM.
+// Grant this authority only for the company's Telegram links, not for other RBAC modules.
+export function canManageTelegramLinks(a:PortfolioActor){return a.user.is_admin_da_conta===true||has(a,'usuarios',true)}
+export function telegramLinkAdminCount(a:PortfolioActor){
+  return db.tenantUsers.filter(u=>u.tenant_id===a.tenant.id&&u.status==='ATIVO').filter(u=>{
+    try{return canManageTelegramLinks(actorFor(u.id,a.tenant.id))}catch{return false}
+  }).length;
+}
+
 export function botEnabled(a:PortfolioActor){
   return a.tenant.ambiente===telegramEnvironment()&&allowed(a.tenant.id,'TELEGRAM')&&
     (a.tenant.ambiente==='teste'||process.env.TELEGRAM_BACKOFFICE_PRODUCTION==='true');
@@ -54,7 +63,7 @@ export function portfolioBrokers(a:PortfolioActor,insurerId:string){
     ...db.delegationPermissions.filter(d=>d.insurer_id===insurerId).map(d=>d.broker_id),...db.delegationExceptions.filter(d=>d.insurer_id===insurerId).map(d=>d.broker_id)]);
   return db.brokers.filter(b=>ids.has(b.id)&&db.tenants.some(t=>t.id===b.tenant_id&&t.role==='CORRETORA'&&t.status==='ATIVO'&&t.ambiente===a.tenant.ambiente)).map(b=>({id:b.id,name:b.nome_fantasia||b.razao_social||b.nome,partner:b.partner_type||'CORRETORA'}));
 }
-export interface PortfolioLink {id:string;userId:string;tenantId:string;env:Tenant['ambiente'];status:'CODE'|'PENDENTE'|'ATIVO'|'REVOGADO'|'RECUSADO';codeHash?:string;expires?:number;chat?:number;phone?:string;created:string;updated:string;by?:string;notify?:boolean}
+export interface PortfolioLink {id:string;userId:string;tenantId:string;env:Tenant['ambiente'];status:'CODE'|'PENDENTE'|'ATIVO'|'REVOGADO'|'RECUSADO';codeHash?:string;expires?:number;chat?:number;phone?:string;created:string;updated:string;by?:string;notify?:boolean;replaces?:string}
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 export function pairingCode(value:string){
   // Copy/paste from Telegram or portal may contain non-printing formatting characters.
@@ -70,37 +79,56 @@ export function pairingUrl(code:string){
   return /^[A-Za-z0-9_]{5,32}$/.test(username)&&pairingCode(code)?'https://t.me/'+username+'?start=pair_'+code:undefined;
 }
 const activeStatus=(s:PortfolioLink)=>['CODE','PENDENTE','ATIVO'].includes(s.status);
-export function issueCode(a:PortfolioActor){
-  if(!botEnabled(a))deny();
-  if(db.portfolioLinks.some(l=>l.userId===a.user.id&&l.tenantId===a.tenant.id&&['PENDENTE','ATIVO'].includes(l.status)))bad('Já existe vínculo. Revogue-o antes de emitir outro código.');
-  db.portfolioLinks=db.portfolioLinks.filter(l=>!(l.userId===a.user.id&&l.status==='CODE'));
-  if(db.portfolioLinks.length>=10000)throw new PortfolioError(429,'Limite de vínculos atingido.');
-  const code=randomBytes(12).toString('hex');
-  const now=new Date().toISOString();
-  const link:PortfolioLink={id:randomUUID(),userId:a.user.id,tenantId:a.tenant.id,env:a.tenant.ambiente,status:'CODE',codeHash:digest(code),expires:Date.now()+10*60000,created:now,updated:now};
-  db.portfolioLinks.push(link);db.persist();return code;
+const linkScope=(l:PortfolioLink,a:PortfolioActor)=>l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente;
+const terminal=(status:PortfolioLink['status'])=>status==='REVOGADO'||status==='RECUSADO';
+const validPhone=(p:unknown)=>typeof p==='string'&&/^55[1-9]\d\d{8,9}$/.test(p);
+const validChat=(id:unknown)=>typeof id==='number'&&Number.isSafeInteger(id)&&id>0;
+export function issueLinkCode(a:PortfolioActor,relinkId?:unknown){
+  if(!botEnabled(a))throw new PortfolioError(403,'Canal Telegram indisponível para esta empresa ou ambiente.');
+  let previous:PortfolioLink|undefined;
+  if(relinkId!==undefined){
+    if(typeof relinkId!=='string')bad('Vínculo anterior inválido.');
+    previous=db.portfolioLinks.find(l=>l.id===relinkId&&linkScope(l,a)&&l.userId===a.user.id);
+    if(!previous)throw new PortfolioError(404,'Vínculo anterior não encontrado.');
+    if(!terminal(previous.status))throw new PortfolioError(409,'Apenas vínculos revogados ou recusados podem ser vinculados novamente.');
+  }
+  if(db.portfolioLinks.some(l=>linkScope(l,a)&&l.userId===a.user.id&&['PENDENTE','ATIVO'].includes(l.status)))throw new PortfolioError(409,'Já existe vínculo pendente ou autorizado. Revogue-o antes de emitir outro código.');
+  // Only replace this user's unused codes in this exact company and environment. Keep decisions/audit history.
+  const current=db.portfolioLinks.filter(l=>!(linkScope(l,a)&&l.userId===a.user.id&&l.status==='CODE'));
+  if(current.length>=10000)throw new PortfolioError(429,'Limite de vínculos atingido.');
+  const code=randomBytes(12).toString('hex'),now=new Date().toISOString();
+  const link:PortfolioLink={id:randomUUID(),userId:a.user.id,tenantId:a.tenant.id,env:a.tenant.ambiente,status:'CODE',codeHash:digest(code),expires:Date.now()+10*60000,created:now,updated:now,...(previous?{replaces:previous.id}:{})};
+  db.portfolioLinks=[...current,link];db.persist();return {code,link};
 }
+export function issueCode(a:PortfolioActor){return issueLinkCode(a).code}
 export function consumeCode(code:string,cnpj:string|undefined,chat:number,phone:string){
   const normalized=pairingCode(code);
-  if(!normalized||!/^55[1-9]\d\d{8,9}$/.test(phone))bad('Código inválido. Gere um novo no portal e abra o link.');
+  if(!normalized||!validPhone(phone)||!validChat(chat))bad('Código inválido. Gere um novo no portal e abra o link.');
   const l=db.portfolioLinks.find(x=>x.status==='CODE'&&x.codeHash===digest(normalized!)&&Number(x.expires)>Date.now()&&x.env===telegramEnvironment());
   if(!l)throw new PortfolioError(400,'Código expirado, utilizado ou substituído. Gere um novo código no portal.');
   const a=actorFor(l.userId,l.tenantId);
-  if(!botEnabled(a))deny();
+  if(!botEnabled(a)||l.env!==a.tenant.ambiente)deny();
   if(cnpj!==undefined&&!sameCnpj(a.tenant.cnpj,cnpj))bad('O código não corresponde ao CNPJ informado. Use o link do portal ou solicite outro vínculo.');
-  if(db.portfolioLinks.some(x=>x.id!==l.id&&x.chat===chat&&x.tenantId===l.tenantId&&activeStatus(x)))bad('Já existe vínculo deste chat nesta empresa.');
+  if(db.portfolioLinks.some(x=>x.id!==l.id&&linkScope(x,a)&&['PENDENTE','ATIVO'].includes(x.status)&&(x.chat===chat||x.phone===phone||x.userId===l.userId)))throw new PortfolioError(409,'Já existe vínculo deste contato ou usuário nesta empresa. Revogue o vínculo anterior pelo portal.');
   l.status='PENDENTE';l.chat=chat;l.phone=phone;l.updated=new Date().toISOString();delete l.codeHash;delete l.expires;db.persist();return l;
 }
 export function decideLink(a:PortfolioActor,id:string,action:'approve'|'reject'|'revoke'){
-  const l=db.portfolioLinks.find(l=>l.id===id&&l.tenantId===a.tenant.id&&l.env===a.tenant.ambiente);
-  if(!l)throw new PortfolioError(404,'Vínculo não encontrado.');
-  if(action!=='revoke'||l.userId!==a.user.id)requireAccess(a,'usuarios',true);
+  const l=db.portfolioLinks.find(l=>l.id===id&&linkScope(l,a));
+  if(!l)throw new PortfolioError(404,'Vínculo não encontrado nesta empresa.');
+  if((action!=='revoke'||l.userId!==a.user.id)&&!canManageTelegramLinks(a))throw new PortfolioError(403,'Apenas o administrador da conta ou um perfil com edição de usuários pode aprovar, recusar ou revogar vínculos de terceiros.');
   if(action==='approve'){
-    if(l.status!=='PENDENTE'||!botEnabled(a)||!botEnabled(actorFor(l.userId,l.tenantId)))deny();
+    if(!botEnabled(a))throw new PortfolioError(403,'Canal Telegram indisponível para esta empresa ou ambiente.');
+    if(l.status!=='PENDENTE'&&l.status!=='ATIVO')throw new PortfolioError(409,'O pedido não está mais pendente. Atualize a lista.');
+    if(!validChat(l.chat)||!validPhone(l.phone))throw new PortfolioError(409,'Contato não confirmado no Telegram. Gere um novo vínculo.');
+    let target:PortfolioActor;
+    try{target=actorFor(l.userId,l.tenantId)}catch{throw new PortfolioError(409,'Usuário solicitado inativo ou sem perfil válido. Revise seu cadastro.');}
+    if(!botEnabled(target)||target.tenant.ambiente!==l.env)throw new PortfolioError(409,'O vínculo solicitado não pertence ao ambiente ativo.');
+    if(db.portfolioLinks.some(x=>x.id!==l.id&&linkScope(x,a)&&x.status==='ATIVO'&&(x.userId===l.userId||x.phone===l.phone||x.chat===l.chat)))throw new PortfolioError(409,'Já existe outro vínculo autorizado para este usuário ou contato. Revogue-o antes de aprovar.');
+    if(l.status==='ATIVO')return l.status; // a confirmed retry does not send another notification
     l.status='ATIVO';
   }else if(action==='reject'&&l.status==='PENDENTE')l.status='RECUSADO';
   else if(action==='revoke'&&activeStatus(l))l.status='REVOGADO';
-  else bad('Situação do vínculo incompatível.');
+  else throw new PortfolioError(409,'Situação do vínculo alterada. Atualize a lista.');
   delete l.codeHash;delete l.expires;l.by=a.user.id;l.updated=new Date().toISOString();l.notify=!!l.chat;db.persist();return l.status;
 }
 export function linksForChat(chat:number){
@@ -205,7 +233,7 @@ export function metricText(metric:Metric,value:number){
 }
 export async function deliverPortfolioNotifications(send:(chat:number,text:string)=>Promise<void>,now=new Date()){
   for(const link of db.portfolioLinks.filter(l=>l.notify&&l.chat&&l.env===telegramEnvironment()).slice(0,10)){
-    try{await send(link.chat!,'📬 Vínculo de gestão: '+link.status+'. Use /gestao para consultar.');link.notify=false;db.persist()}catch{/* retry */}
+    try{const name=db.tenants.find(t=>t.id===link.tenantId&&t.ambiente===link.env)?.razao_social||'Empresa';const state=link.status==='ATIVO'?'✅ Acesso autorizado. Use /gestao para acessar sua carteira.':link.status==='REVOGADO'?'⚠️ Acesso revogado. Gere um novo vínculo no portal se precisar.':'❌ Solicitação recusada. Consulte o administrador da empresa.';await send(link.chat!,'📬 '+name+'\n'+state);link.notify=false;db.persist()}catch{/* retry */}
   }
   const hour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hourCycle:'h23'}).format(now));
   let deliveries=0;
