@@ -1,11 +1,14 @@
 import {createHmac,timingSafeEqual} from 'crypto';
 
-export function miniAppUrl(){
+export function miniAppUrl(view?:'manual'|'query'|'portfolio',params?:{draft:string;link:string}){
   if(process.env.TELEGRAM_MINI_APP_ENABLED==='false'||(process.env.TELEGRAM_ENV==='producao'&&process.env.TELEGRAM_MINI_APP_ENABLED!=='true'))return undefined;
   try{
     const url=new URL(process.env.PUBLIC_API_URL||'');
     if(url.protocol!=='https:'||url.username||url.password||url.pathname!=='/'||url.search||url.hash)return undefined;
-    return url.origin+'/telegram/app';
+    const app=new URL('/telegram/app',url.origin);
+    if(view)app.searchParams.set('view',view);
+    if(view==='portfolio'&&params){app.searchParams.set('draft',params.draft);app.searchParams.set('link',params.link)}
+    return app.toString();
   }catch{return undefined}
 }
 // Telegram signs initData with the bot token; never trust initDataUnsafe or client-provided user IDs.
@@ -31,3 +34,4 @@ export function verifyTelegramInitData(initData:string,botToken:string,now=Date.
     return user.id as number;
   }catch{return undefined}
 }
+

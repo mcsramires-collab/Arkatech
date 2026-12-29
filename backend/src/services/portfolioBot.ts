@@ -6,11 +6,12 @@ import { normalizePhone } from './whatsappMessageService';
 import { formatCnpj, brDay, type ActionRow } from './telegramPresentation';
 import { actorForLink, linksForChat, consumeCode, pairingCode, pairingStart, has, requireAccess, policies, clients, clientById, portfolioInsurers, portfolioBrokers, reportRows, portfolioTotals, csvReport, localDay, shift, metrics, favorites, saveFavorite, removeFavorite, PortfolioError, type Metric, type Cadence, type PortfolioActor } from './portfolioAccess';
 import { beginDraft, draftFor, editableFields, fieldLabels, analyzeDraft, updateDraft, missingFields, submitDraft, resolveManaged, cancelDraft, listDrafts, type PortfolioDraft, canResendDraftInvite, resendDraftInvite, operationChoices, ramoChoices, normalizeDraftValue } from './portfolioIntake';
+import {miniAppUrl} from './telegramWebAppAuth';
 import type { Policy } from '../types';
 
 interface Session {expires:number;step:string;phone?:string;cnpj?:string;attempts:number;pairCode?:string;link?:string;client?:string;insurer?:string;policy?:string;draft?:string;field?:string;selected?:Metric[];actions?:string[];nonce?:string;editAction?:'EDITAR_CLIENTE';leaderQuery?:string;leaderPage?:number;moneyValue?:string}
 const sessions=new Map<number,Session>();
-export interface PortfolioReply {text:string;rows?:ActionRow[];contact?:boolean;file?:{filename:string;csv:string}}
+export interface PortfolioReply {text:string;rows?:ActionRow[];contact?:boolean;webApp?:{text:string;url:string};file?:{filename:string;csv:string}}
 const reply=(text:string,rows:ActionRow[]=[]):PortfolioReply=>({text,rows});
 const home:ActionRow[]=[[['🏠 Gestão','home'],['🚚 Transportador','transport']]];
 const back:ActionRow[]=[[['↩ Menu de gestão','menu']]];
@@ -24,9 +25,9 @@ export function portfolioCallback(chat:number,data:string){
 }
 export function portfolioMarkup(chat:number,r:PortfolioReply){
   if(r.contact)return {keyboard:[[{text:'Compartilhar meu número',request_contact:true}]],resize_keyboard:true,one_time_keyboard:true};
-  const s=session(chat);if(!s||!r.rows?.length)return {remove_keyboard:true};
+  const s=session(chat);if(!s||(!r.rows?.length&&!r.webApp))return {remove_keyboard:true};
   s.nonce=randomBytes(8).toString('hex');s.actions=[];
-  return {inline_keyboard:r.rows.map(row=>row.map(([text,action])=>({text:text.slice(0,64),callback_data:'bo:'+s.nonce+':'+(s.actions!.push(action)-1),...(action==='submit'||action==='approve'?{style:'success'}:action==='reject'||action==='cancel'?{style:'danger'}:{})})))};
+  return {inline_keyboard:[...(r.webApp?[[{text:r.webApp.text,web_app:{url:r.webApp.url}}]]:[]),...(r.rows||[]).map(row=>row.map(([text,action])=>({text:text.slice(0,64),callback_data:'bo:'+s.nonce+':'+(s.actions!.push(action)-1),...(action==='submit'||action==='approve'?{style:'success'}:action==='reject'||action==='cancel'?{style:'danger'}:{})})))]};
 }
 function homeScreen(chat:number,s:Session){
   s.step='home';delete s.draft;delete s.client;delete s.policy;delete s.pairCode;delete s.cnpj;delete s.link;s.attempts=0;
@@ -87,9 +88,13 @@ const ownDraft=(a:PortfolioActor,d:PortfolioDraft)=>d.userId===a.user.id&&d.tena
 const editingDraft=(a:PortfolioActor,d:PortfolioDraft)=>ownDraft(a,d)&&d.status==='RASCUNHO'||a.role==='SEGURADORA'&&d.status==='PENDENTE'&&has(a,'delegacao_corretora',true);
 const pdfEditable=(a:PortfolioActor,d:PortfolioDraft)=>ownDraft(a,d)&&d.status==='RASCUNHO'&&d.action==='CRIAR_CLIENTE';
 const fieldButton=(d:PortfolioDraft,k:string):[string,string]=>[(d.fields[k]?.trim()?'✓ ':'• ')+(fieldLabels[k]||k),'field:'+k];
+function withDraftApp(s:Session,d:PortfolioDraft,r:PortfolioReply,label:string){
+  const url=s.link?miniAppUrl('portfolio',{draft:d.id,link:s.link}):undefined;
+  return url?{...r,webApp:{text:label,url}}:r;
+}
 function uploadScreen(s:Session,d:PortfolioDraft){
   s.draft=d.id;s.step='upload';delete s.field;
-  return reply('📎 Envie a proposta ou apólice em PDF\n\nToque no clipe (📎) do Telegram, escolha Arquivo e envie o PDF nesta conversa.\nLimite: 5 MiB. O bot vai ler os dados e abrir uma ficha para conferência.\n\nSe não tiver o documento, pode preencher manualmente.',[[['📝 Preencher / ver ficha','draft:'+d.id]],[['Cancelar rascunho','cancel']],...back]);
+  return withDraftApp(s,d,reply('📎 Envie a proposta ou apólice em PDF\n\nToque no clipe (📎) do Telegram, escolha Arquivo e envie o PDF nesta conversa.\nLimite: 5 MiB. O bot vai ler os dados e abrir uma ficha para conferência.\n\nSe não tiver o documento, pode preencher manualmente.',[[['📝 Preencher / ver ficha','draft:'+d.id]],[['Cancelar rascunho','cancel']],...back]),'📝 Abrir ficha de cadastro');
 }
 function leaderScreen(a:PortfolioActor,s:Session,d:PortfolioDraft,query='',page=0){
   if(a.role!=='SEGURADORA'||d.action!=='CRIAR_CLIENTE'||!editingDraft(a,d))throw new PortfolioError(403,'Seleção de corretora indisponível.');
@@ -164,7 +169,7 @@ function draftScreen(a:PortfolioActor,s:Session,d:PortfolioDraft){
       else rows.push([['✅ Efetivar aprovação','approve'],['❌ Recusar','reject']]);
     }
   }
-  return reply(text,[...rows,...back]);
+  return withDraftApp(s,d,reply(text,[...rows,...back]),editing?(d.document?'📋 Revisar ficha preenchida':'📋 Abrir ficha'):'📋 Consultar ficha');
 }
 function fieldScreen(s:Session,d:PortfolioDraft,key:string){
   if(!editableFields(d).includes(key))throw new PortfolioError(400,'Campo indisponível.');
@@ -388,4 +393,5 @@ export function canDownloadPortfolio(chat:number){
   const s=session(chat);if(!s?.link||!s.draft)return false;
   try{const a=actorForLink(chat,s.link),d=draftFor(a,s.draft);return d.status==='RASCUNHO'&&d.action==='CRIAR_CLIENTE'&&d.userId===a.user.id&&d.tenantId===a.tenant.id&&has(a,'clientes',true)&&has(a,'apolices',true)}catch{return false}
 }
+
 

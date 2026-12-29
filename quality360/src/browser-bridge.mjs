@@ -10,6 +10,8 @@ export const browserErrors={
   activation_identity: [Failure,'Ativação: empresa ou destinatário sintético não confirmado no portal'],
   activation_fields: [Failure,'Ativação: campos de nova senha ou confirmação não encontrados/preenchidos'],
   activation_terms: [Failure,'Ativação: aceite do Termo de Uso não localizado ou não confirmado'],
+  activation_hydration: [Failure,'Ativação: formulário ainda não ficou interativo'],
+  activation_rejected: [Failure,'Ativação: portal apresentou erro ao enviar a ficha'],
   activation_submit: [Failure,'Ativação: envio da ficha não confirmado; confira se a conta foi ativada antes de repetir'],
   activation_login: [Failure,'Ativação: ficha enviada e tela de login aberta, mas login do segurado não confirmado'],
   login: [Failure,'Tela de login não respondeu HTTP 2xx'],
@@ -30,7 +32,7 @@ export class BrowserTaskError extends Error {
   constructor(code){super(code);this.code=code;}
 }
 export function pngValid(bytes){return Buffer.isBuffer(bytes)&&bytes.length>signature.length&&bytes.length<=MAX_PNG&&bytes.subarray(0,8).equals(signature);}
-export function resultError(code){const [Type,message]=browserErrors[code]||browserErrors.navigation;return new Type(message);}
+export function resultError(code,png){const [Type,message]=browserErrors[code]||browserErrors.navigation;const failure=new Type(message);if(pngValid(png))failure.png=png;return failure;}
 export class BrowserBridge {
   constructor(timeout=150000){this.timeout=timeout;this.current=null;}
   submit(payload){
@@ -59,14 +61,15 @@ export class BrowserBridge {
     if(!current?.claimed||current.id!==b?.id||current.deadline<=Date.now())return false;
     if(b.status!=='ok'&&!(b.status==='error'&&Object.hasOwn(browserErrors,b.code)))return false;
     let bytes;
-    if(b.status==='ok'){
+    if(b.status==='ok'||b.png!==undefined){
       if(typeof b.png!=='string'||b.png.length>Math.ceil(MAX_PNG/3)*4)return false;
       bytes=Buffer.from(b.png,'base64');
       if(!pngValid(bytes))return false;
     }
     clearTimeout(current.timer);this.current=null;
-    if(b.status==='ok')current.resolve(bytes);else current.reject(resultError(b.code));
+    if(b.status==='ok')current.resolve(bytes);else current.reject(resultError(b.code,bytes));
     return true;
   }
 }
 export const bridge=new BrowserBridge();
+

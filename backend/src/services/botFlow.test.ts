@@ -214,3 +214,19 @@ test('mensagem livre inicia contato e telefone previamente verificado retorna me
     db.botContacts[0].status='REVOGADO';expect(canReceive(existing)).toBe(false);
   });
 });
+
+
+test('menu autorizado abre Mini Apps separadas para averbação manual e consulta',async()=>{
+ const saved={...process.env};
+ try{await db.runTestLabEphemeral(()=>{
+   process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_MINI_APP_ENABLED='true';process.env.TELEGRAM_ENV='teste';
+   const chat=99812,phone='5511999998888';
+   db.tenants=[{id:'a',role:'TRANSPORTADOR',cnpj:'11111111000111',razao_social:'Matriz',ambiente:'teste',status:'ATIVO',conta_ativada:true} as Tenant];
+   db.channelBlocks=[];db.botContacts=[{id:'c',tenant:'a',phone,chat,status:'ATIVO',name:'Ana',updated:''}];
+   handle({chat,phone,name:'Ana',ref:'1'});
+   const buttons=buttonsFor(chat)!.inline_keyboard.flat();
+   expect(buttons.find(b=>b.text.includes('Averbação manual'))).toMatchObject({web_app:{url:'https://hml.example/telegram/app?view=manual'}});
+   expect(buttons.find(b=>b.text.includes('Consultar averbação'))).toMatchObject({web_app:{url:'https://hml.example/telegram/app?view=query'}});
+   expect(buttons.some(b=>b.text.includes('Abrir ficha e consulta'))).toBe(false);
+ })}finally{process.env=saved}
+});

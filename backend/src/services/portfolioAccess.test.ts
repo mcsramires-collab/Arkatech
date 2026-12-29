@@ -1,3 +1,4 @@
+import {openPortfolioMiniApp,actPortfolioMiniApp} from './telegramPortfolioMiniApp';
 import { dbStore as db } from './dbStore';
 import { pollOnce } from './telegram';
 import app from '../server';
@@ -78,7 +79,8 @@ test('menu de gestão tem callback descartável e opções dependem de perfil',a
   await db.runTestLabEphemeral(async()=>{
     const {b,bind}=setup();bind(b,555);
     const r=await handlePortfolio({chat:555,text:'/gestao'}),m=portfolioMarkup(555,r);
-    const data='inline_keyboard' in m?m.inline_keyboard![0][0].callback_data:'';
+    const first='inline_keyboard' in m?m.inline_keyboard![0][0]:undefined;
+    const data=first&&'callback_data' in first?first.callback_data:'';
     expect(portfolioCallback(999,data)).toBeUndefined();
     const a=portfolioCallback(555,data)!;expect(portfolioCallback(555,data)).toBeUndefined();
     expect((await handlePortfolio({chat:555,action:a})).text).toContain('Gestão');
@@ -187,7 +189,8 @@ test('assessoria encaminha pedido, mas aprovação exige corretora líder não a
   });
 });
 test('jornada PDF, seletores, busca de corretora e confirmação monetária pelo bot',async()=>{
-  const previous=process.env.ENCRYPTION_KEY;process.env.ENCRYPTION_KEY=randomBytes(32).toString('hex');
+  const previousEnv={...process.env};process.env.ENCRYPTION_KEY=randomBytes(32).toString('hex');
+  process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_MINI_APP_ENABLED='true';
   try{await db.runTestLabEphemeral(async()=>{
     const {i,bind}=setup(),link=bind(i,706);
     const chat=706,act=(action:string)=>handlePortfolio({chat,action}),send=(text:string)=>handlePortfolio({chat,text});
@@ -197,6 +200,9 @@ test('jornada PDF, seletores, busca de corretora e confirmação monetária pelo
     const d=db.portfolioDrafts[0];
     const result=await handlePortfolio({chat,pdf:{filename:'apolice.pdf',buffer:minimalPdf(['APOLICE: HML-2026-000017','Segurado: Transportadora HML','CNPJ do Segurado: 96.872.143/0001-62','Ramo: 54 - RCTRC','LMI: R$ 1.500.000,00','LMG: R$ 2.000.000,00'])}});
     expect(result.text).toContain('Corretora líder');expect(result.text).toContain('1.500.000,00');expect(d.fields.lmi).toBeUndefined();
+    expect(result.webApp?.url).toContain('view=portfolio&draft='+d.id+'&link='+link.id);
+    const review=openPortfolioMiniApp(chat,{draft:d.id,link:link.id});expect(review.fields.find(f=>f.key==='lmi')?.suggested).toBe('1500000');
+    expect(review.fields.find(f=>f.key==='cnpj')?.extracted).toBe(true);
     expect(result.rows?.flat().some(([_,a])=>a==='submit')).toBe(false);
     await act('leader');expect((await send('inexistente')).text).toContain('Nenhum resultado');
     const search=await send('Corretora');expect(search.rows?.flat()).toContainEqual(['Corretora','leader:B']);
@@ -215,7 +221,7 @@ test('jornada PDF, seletores, busca de corretora e confirmação monetária pelo
     await handlePortfolio({chat,pdf:{filename:'proposta.pdf',buffer:minimalPdf(['PROPOSTA','Segurado: Transportadora HML','CNPJ do Segurado: 96.872.143/0001-62','Ramo: RC-DC','LMG: R$ 800.000,00'])}});
     expect(d.fields.lmi).toBeUndefined();expect(d.limits?.lmg).toBe(800000);expect(d.fields.ramo).toBe('RCDC');
     const lmg=await act('field:lmi');expect(lmg.text).toContain('não preenche automaticamente');expect(lmg.rows?.flat().some(([_,a])=>a==='money:use')).toBe(false);
-  })}finally{if(previous===undefined)delete process.env.ENCRYPTION_KEY;else process.env.ENCRYPTION_KEY=previous}
+  })}finally{process.env=previousEnv}
 },30000);
 
 test('serviço delegado comum não efetiva apólice sem seguradora e corretora líder válidas',async()=>{
@@ -357,4 +363,33 @@ test('novo código substitui o anterior, código manual aceita caracteres invis�
     expect(()=>consumeCode(next,i.tenant.cnpj,18822,'5511999998888')).toThrow(/não corresponde/);
     const l=consumeCode(' '+next.toUpperCase()+'\u200b ',b.tenant.cnpj,18822,'5511999998888');expect(l.status).toBe('PENDENTE');
   });
+});
+
+
+test('Mini App de gestão abre PDF revisável, impede troca de vínculo e edição obsoleta e exige aprovação da seguradora',async()=>{
+  const saved={...process.env};
+  try{await db.runTestLabEphemeral(async()=>{
+    const {i,b,bind}=setup();const bl=bind(b,473),il=bind(i,474);
+    const d=beginDraft(b,'I','CRIAR_CLIENTE');d.extractedValues={cnpj:'99999999000199',razao_social:'Novo Seguro'};
+    Object.assign(d.fields,d.extractedValues);d.limits={lmi:1500000};
+    const params={link:bl.id,draft:d.id};
+    const opened=openPortfolioMiniApp(473,params);
+    expect(opened.fields.find(f=>f.key==='cnpj')?.extracted).toBe(true);
+    expect(opened.fields.find(f=>f.key==='lmi')?.suggested).toBe('1500000');
+    expect(opened.fields.find(f=>f.key==='contato_email')?.missing).toBe(true);
+    expect(()=>openPortfolioMiniApp(474,params)).toThrow();
+    expect(()=>openPortfolioMiniApp(474,{link:il.id,draft:d.id})).toThrow();
+    await expect(actPortfolioMiniApp(473,{...params,revision:opened.revision,action:'save',values:{lmi:'1500000'}})).rejects.toThrow('Confirme o LMI');
+    const savedView=await actPortfolioMiniApp(473,{...params,revision:opened.revision,action:'save',values:{lmi:'1500000'},limitReviewed:true});
+    await expect(actPortfolioMiniApp(473,{...params,revision:opened.revision,action:'submit',values:{}})).rejects.toThrow('Ficha alterada');
+    const submitted=await actPortfolioMiniApp(473,{...params,revision:savedView.revision,action:'submit',values:{}});
+    expect(submitted.status).toBe('PENDENTE');expect(submitted.writable).toBe(false);
+    const approval={link:il.id,draft:d.id};const reviewing=openPortfolioMiniApp(474,approval);
+    expect(reviewing.writable).toBe(true);expect(reviewing.leaders.map(x=>x.id)).toEqual(['B']);
+    await expect(actPortfolioMiniApp(474,{...approval,revision:reviewing.revision,action:'approve',values:{}})).rejects.toThrow();
+    const updated=openPortfolioMiniApp(474,approval);
+    const done=await actPortfolioMiniApp(474,{...approval,revision:updated.revision,action:'approve',values:{contato_nome:'Ana',contato_email:'ana@example.test',tipo_operacao:'TRANSPORTADOR',ramo:'RCTRC',numero_apolice:'MINI-1',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31'}});
+    expect(done.status).toBe('APROVADO');expect(db.policies.filter(p=>p.numero_apolice==='MINI-1')).toHaveLength(1);
+    decideLink(b,bl.id,'revoke');expect(()=>openPortfolioMiniApp(473,params)).toThrow();
+  })}finally{process.env=saved}
 });

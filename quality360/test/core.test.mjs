@@ -71,3 +71,14 @@ test('agenda 03:00 de São Paulo e gate sem falso PASS',()=>{
   assert.equal(resultStatus([]),'INTERRUPTED');
 });
 
+
+
+import {BrowserBridge} from '../src/browser-bridge.mjs';
+
+test('bridge preserva evidência de falha da ativação sem converter em sucesso',async()=>{
+ const bridge=new BrowserBridge(1000);
+ const pending=bridge.submit({kind:'activation'}),task=bridge.claim();
+ const png=Buffer.from([137,80,78,71,13,10,26,10,1]);
+ assert.equal(bridge.complete({id:task.id,status:'error',code:'activation_rejected',png:png.toString('base64')}),true);
+ await assert.rejects(pending,e=>e instanceof Failure&&e.png.equals(png)&&e.message.includes('erro'));
+});

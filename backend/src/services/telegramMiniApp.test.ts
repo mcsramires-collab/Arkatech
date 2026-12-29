@@ -1,3 +1,4 @@
+import {portfolioMiniAppPage} from '../routes/telegramPortfolioMiniAppPage';
 import {createHmac} from 'crypto';
 import {Script} from 'vm';
 import {verifyTelegramInitData,miniAppUrl} from './telegramWebAppAuth';
@@ -73,4 +74,16 @@ test('HTTP Mini App delivers CSP and rejects unsigned or unlinked access before 
       expect(db.fiscalDocuments).toHaveLength(0);
     }finally{server.closeAllConnections();server.close();process.env=saved}
   });
+});
+
+
+test('distinct Mini App links and portfolio script syntax',()=>{
+ const saved={...process.env};try{
+ process.env.PUBLIC_API_URL='https://hml.example';process.env.TELEGRAM_MINI_APP_ENABLED='true';
+ expect(miniAppUrl('manual')).toBe('https://hml.example/telegram/app?view=manual');
+ expect(miniAppUrl('query')).toBe('https://hml.example/telegram/app?view=query');
+ expect(miniAppUrl('portfolio',{draft:'d',link:'l'})).toBe('https://hml.example/telegram/app?view=portfolio&draft=d&link=l');
+ const js=portfolioMiniAppPage('fake').match(/<script nonce="fake">([\s\S]*?)<\/script>/)?.[1];
+ expect(js).toBeTruthy();expect(()=>new Script(js!)).not.toThrow();
+ }finally{process.env=saved}
 });

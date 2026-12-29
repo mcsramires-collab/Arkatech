@@ -16,9 +16,17 @@
 6. Um link válido apenas propõe o vínculo. Não concede acesso; o ADM com permissão de edição de usuários aprova ou recusa. Não é permitido acessar outra empresa nem ambiente.
 
 ## Mini App
-No menu de transportador autorizado, abra **Abrir ficha e consulta**. Preencha chave fiscal, valor, data e hora reais da emissão. Revise tipo, emitente, número/série, valor e empresas/apólices compatíveis; selecione destinos e confirme. Retorno na ficha e no chat como melhor esforço. O botão guiado por mensagens continua disponível.
-A consulta usa empresa, data/hora ou identificadores; acima de cinco resultados, refine. O servidor valida assinatura Telegram e validade de initData, vínculo e regras vivas, e emite uma ficha temporária de cinco minutos de uso único. Nenhum dado do navegador substitui a autorização. Ficha manual não emite documento fiscal nem comprova autorização SEFAZ. Cadastros de gestão corporativa permanecem com ficha guiada nesta versão.
+No menu de transportador autorizado, abra **Averbação manual**. Preencha chave fiscal, valor, data e hora reais da emissão. Revise tipo, emitente, número/série, valor e empresas/apólices compatíveis; selecione destinos e confirme. Retorno na ficha e no chat como melhor esforço. A jornada guiada por mensagens continua acessível por /manual e /consultar.
+O botão separado **Consultar averbação** abre diretamente os filtros. A consulta usa empresa, data/hora ou identificadores; acima de cinco resultados, refine. O servidor valida assinatura Telegram e validade de initData, vínculo e regras vivas, e emite uma ficha temporária de cinco minutos de uso único. Nenhum dado do navegador substitui a autorização. Ficha manual não emite documento fiscal nem comprova autorização SEFAZ. 
 Documentação oficial: https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
+
+## Gestão de carteira — fichas no Telegram
+1. No bot, abra Gestão e selecione o vínculo ativo de seguradora/corretora.
+2. Escolha Novo cadastro. Envie o PDF na conversa e abra **Revisar ficha preenchida**, ou **Abrir ficha de cadastro** para preenchimento sem anexo.
+3. A ficha mostra seguradora, corretora líder, segurado, apólice, campos extraídos, pendências e alertas. Valores identificados como LMI exigem conferência; LMG não é convertido automaticamente em LMI. É possível baixar o original quando o cliente Telegram permite.
+4. Selecione as opções existentes de ramo, operação e corretora líder, revise e confirme. A corretora encaminha novos cadastros para a seguradora; somente a seguradora efetiva após as validações obrigatórias. É possível salvar e reabrir rascunhos.
+5. Alterações cadastrais, alterações de apólice e inclusão/alteração de cobertura também têm ficha. A seguradora pode revisar/efetivar ou recusar solicitações pendentes. Os mesmos serviços, permissões, escopo, ambiente e regras de delegação do bot são utilizados. Uma versão obsoleta não pode sobrescrever um rascunho alterado.
+6. Sessão Mini App expirada: feche e reabra pelo bot. As jornadas guiadas por mensagens permanecem como alternativa.
 
 ## OCR
 Envie DANFE/DACTE/DAMDFE escaneado (PDF), até 5 MiB e até duas páginas, sem senha. OCR local aceita apenas campos inequívocos e chave numérica com dígito verificador correto. Limite de um PDF escaneado por anexo/ZIP, processamento individual. Leia a prévia da chave, emitente, data e valor antes de confirmar; se errados ou ambíguos, cancele e envie XML ou use ficha manual. Não há garantia de leitura de documentos complexos, manuscritos ou ilegíveis. Regras de RCV continuam exigindo dados completos quando aplicáveis.
@@ -33,3 +41,7 @@ Após deploy de ambos, execute **API — disponibilidade e isolamento** antes da
 - TELEGRAM_ENV_NOT_TEST: confira configuração da API.
 - NON_TEST_TRANSPORTERS: há registros de transportador não classificados em teste. Revise na administração com backup; se houver dados reais, use base dedicada. Não apague nem reclassifique automaticamente os registros existentes.
 O backend não atesta base mista. Novos cadastros legados em instância dedicada são criados em teste; seeds novos não incluem o exemplo de produção. O atestado permanece fechado para histórico incompatível.
+
+
+## Quality360 — ativação
+Publique também o Cargo Portal atualizado. A automação espera a hidratação da ficha, confirma o resultado visual ou rejeição e faz login; a API comprova o aceite do convite sintético. Se a etapa falhar, não repete o envio e consulta o estado do convite; a captura mascara credenciais e alertas. Atualize o Quality360 e o worker Chromium para receber a nova evidência. Execute primeiro disponibilidade/isolamento e depois a jornada cadastro visual → convite → Cargo Portal.
