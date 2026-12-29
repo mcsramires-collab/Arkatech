@@ -23,6 +23,11 @@ RUN npm run build
 
 # Reutiliza a camada de dependências da mesma imagem Alpine/Node; não acessa o npm novamente.
 FROM dependencies AS runner
+# OCR local de PDFs digitalizados. Ativação explícita por TELEGRAM_OCR_ENABLED.
+RUN set -eu; for attempt in 1 2 3; do \
+      if apk add --no-cache poppler-utils tesseract-ocr tesseract-ocr-data-por tesseract-ocr-data-eng; then exit 0; fi; \
+      if [ "$attempt" -eq 3 ]; then exit 1; fi; sleep "$((attempt * 5))"; \
+    done
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/scripts ./scripts
@@ -31,3 +36,4 @@ COPY --from=builder /app/tsconfig.json ./tsconfig.json
 ENV NODE_ENV=production
 EXPOSE 3000
 CMD ["node", "dist/server.js"]
+
