@@ -1,3 +1,4 @@
+import { adminAccountUsersRouter } from './routes/adminAccountUsers';
 import { bootstrapAdmin, internalAccess } from './services/internalAccess';
 import { portfolioRouter } from './routes/portfolio';
 import { channelRouter } from "./routes/channelAccess";
@@ -74,6 +75,7 @@ app.use('/api/v1/averbacoes', onboardingMigrationDueMiddleware, averbacaoRoutes)
 // (x-internal-api-key), nessa ordem — ver middleware/backofficeOrInternalKeyMiddleware.ts para o
 // racional completo de por que a chave interna ainda é aceita (ponte até a Fase 4 terminar de
 // migrar admin.ts para nunca mais aceitar insurer_id/broker_id livres).
+app.use('/api/v1/admin/account-users', adminAccountUsersRouter);
 app.use('/api/v1/admin/onboarding', backofficeOrInternalKeyMiddleware, onboardingMigrationRoutes);
 // Integridade entra antes do router legado para evoluir contratos específicos nos mesmos paths
 // sem duplicar chamadas. As demais mutações seguem pelo reconciliador de onboarding do main.
