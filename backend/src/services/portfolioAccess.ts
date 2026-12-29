@@ -56,6 +56,19 @@ export function portfolioBrokers(a:PortfolioActor,insurerId:string){
 }
 export interface PortfolioLink {id:string;userId:string;tenantId:string;env:Tenant['ambiente'];status:'CODE'|'PENDENTE'|'ATIVO'|'REVOGADO'|'RECUSADO';codeHash?:string;expires?:number;chat?:number;phone?:string;created:string;updated:string;by?:string;notify?:boolean}
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
+export function pairingCode(value:string){
+  // Copy/paste from Telegram or portal may contain non-printing formatting characters.
+  const code=value.trim().replace(/[\u200B-\u200D\uFEFF]/g,'').toLowerCase();
+  return /^[a-f0-9]{24}$/.test(code)?code:undefined;
+}
+export function pairingStart(value:string){
+  const m=/^\/start(?:@[a-z0-9_]+)?\s+pair_([a-f0-9]{24})$/i.exec(value.trim());
+  return m?pairingCode(m[1]):undefined;
+}
+export function pairingUrl(code:string){
+  const username=(process.env.TELEGRAM_BOT_USERNAME||(telegramEnvironment()==='teste'?'ArckatechHomologBot':'')).replace(/^@/,'').trim();
+  return /^[A-Za-z0-9_]{5,32}$/.test(username)&&pairingCode(code)?'https://t.me/'+username+'?start=pair_'+code:undefined;
+}
 const activeStatus=(s:PortfolioLink)=>['CODE','PENDENTE','ATIVO'].includes(s.status);
 export function issueCode(a:PortfolioActor){
   if(!botEnabled(a))deny();
@@ -67,12 +80,14 @@ export function issueCode(a:PortfolioActor){
   const link:PortfolioLink={id:randomUUID(),userId:a.user.id,tenantId:a.tenant.id,env:a.tenant.ambiente,status:'CODE',codeHash:digest(code),expires:Date.now()+10*60000,created:now,updated:now};
   db.portfolioLinks.push(link);db.persist();return code;
 }
-export function consumeCode(code:string,cnpj:string,chat:number,phone:string){
-  if(!/^[a-f0-9]{24}$/i.test(code)||!/^55[1-9]\d\d{8,9}$/.test(phone))bad('Código inválido ou expirado.');
-  const l=db.portfolioLinks.find(x=>x.status==='CODE'&&x.codeHash===digest(code.toLowerCase())&&Number(x.expires)>Date.now()&&x.env===telegramEnvironment());
-  if(!l)throw new PortfolioError(400,'Código inválido ou expirado.');
+export function consumeCode(code:string,cnpj:string|undefined,chat:number,phone:string){
+  const normalized=pairingCode(code);
+  if(!normalized||!/^55[1-9]\d\d{8,9}$/.test(phone))bad('Código inválido. Gere um novo no portal e abra o link.');
+  const l=db.portfolioLinks.find(x=>x.status==='CODE'&&x.codeHash===digest(normalized!)&&Number(x.expires)>Date.now()&&x.env===telegramEnvironment());
+  if(!l)throw new PortfolioError(400,'Código expirado, utilizado ou substituído. Gere um novo código no portal.');
   const a=actorFor(l.userId,l.tenantId);
-  if(!botEnabled(a)||!sameCnpj(a.tenant.cnpj,cnpj))deny();
+  if(!botEnabled(a))deny();
+  if(cnpj!==undefined&&!sameCnpj(a.tenant.cnpj,cnpj))bad('O código não corresponde ao CNPJ informado. Use o link do portal ou solicite outro vínculo.');
   if(db.portfolioLinks.some(x=>x.id!==l.id&&x.chat===chat&&x.tenantId===l.tenantId&&activeStatus(x)))bad('Já existe vínculo deste chat nesta empresa.');
   l.status='PENDENTE';l.chat=chat;l.phone=phone;l.updated=new Date().toISOString();delete l.codeHash;delete l.expires;db.persist();return l;
 }
@@ -238,3 +253,4 @@ export async function deliverPortfolioNotifications(send:(chat:number,text:strin
     }catch{/* retry */}
   }
 }
+
