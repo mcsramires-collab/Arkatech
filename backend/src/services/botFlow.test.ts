@@ -141,3 +141,41 @@ test('consulta guiada por hora e minuto, escopo vivo e callbacks descartáveis',
     expect(click('↩ Outra consulta')).not.toContain('P0');
   });
 });
+
+test('vínculo por filial ativa, CNPJ duplicado exige seleção e ambiente permanece isolado',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const chat=18711,base={chat,name:'Ana',ref:'hml'};
+    const company=(id:string,cnpj:string,ambiente='teste',activated=true)=>({id,cnpj,razao_social:id,ambiente,role:'TRANSPORTADOR',status:'ATIVO',conta_ativada:activated} as Tenant);
+    db.tenants=[company('A','11111111000111'),company('B','11111111000111'),company('C','22222222000122','teste',false),company('Prod sigilosa','33333333000133','producao')];
+    db.botContacts=[];db.channelBlocks=[];db.telegramCompanyRequests=[];
+    db.tenantCnpjsAdicionais=[{id:'f',tenant_id:'A',cnpj:'11111111000200',status:'ATIVO',tipo:'filial',created_at:''}];
+    const say=(text:string)=>handle({...base,text});
+    handle({...base,phone:'11999998888'});
+    expect(say('11111111000111')).toContain('Mais de um cadastro');
+    expect(db.botContacts).toHaveLength(0);
+    expect(say('2')).toContain('Empresa: B');
+    expect(say('Sim')).toContain('pendente');expect(db.botContacts[0].tenant).toBe('B');
+    say('/empresa');expect(say('11111111000200')).toContain('Empresa: A');
+    say('Sim');expect(db.botContacts.map(x=>x.tenant)).toEqual(['B','A']);
+    say('/empresa');expect(say('22222222000122')).toContain('Cadastro encontrado neste ambiente, mas indisponível');
+    say('/empresa');const prod=say('33333333000133');expect(prod).toContain('não localizado neste ambiente');expect(prod).not.toContain('Prod sigilosa');
+  });
+});
+test('lote guarda dois arquivos antes da confirmação e revalida vínculo revogado',async()=>{
+  await db.runTestLabEphemeral(()=>{
+    const chat=18712,base={chat,name:'Ana',ref:'batch'};
+    db.tenants=[{id:'A',cnpj:'11111111000111',razao_social:'A',ambiente:'teste',role:'TRANSPORTADOR',status:'ATIVO',conta_ativada:true} as Tenant];
+    db.policies=[{id:'p',tenant_id:'A',ramo:'RCTRC',numero_apolice:'T',status:'ATIVA',vigencia_inicio:'2026-01-01',vigencia_fim:'2027-12-31',insurer_id:'i',broker_id:'b',aceita_averbacao_como_destinatario:true} as Policy];
+    db.botContacts=[{tenant:'A',id:'contact',name:'Ana',phone:'5511999998888',status:'ATIVO',chat,updated:''}];db.channelBlocks=[];db.fiscalDocuments=[];db.averbacoes=[];
+    const xml=MockGeneratorService.generateMockXML({tenantId:'A',tipoDoc:'CTE',documentNumber:102,tpAmbSefaz:2,incluirProtocoloSefaz:true,cStatSefaz:'100',emissionDate:'2026-12-28T12:00:00Z'});
+    // use actual previously accepted CT-e shape and two distinct refs
+    handle({...base,phone:'11999998888'});handle({...base,text:'/lote'});
+    const first=handle({...base,documents:{items:[{filename:'a.xml',content:xml,ref:'a'}],issues:[]}});
+    expect(first).toContain('1 documento');
+    expect(handle({...base,documents:{items:[{filename:'b.xml',content:xml,ref:'b'}],issues:[]}})).toContain('2 documento');
+    expect(db.fiscalDocuments).toHaveLength(0);
+    db.botContacts[0].status='REVOGADO';
+    expect(handle({...base,action:'batch:unique'})).toContain('Destino indisponível');
+    expect(db.fiscalDocuments).toHaveLength(0);
+  });
+});
