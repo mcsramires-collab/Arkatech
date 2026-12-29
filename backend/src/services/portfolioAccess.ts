@@ -117,6 +117,13 @@ export function reportRows(a:PortfolioActor,filter:ReportFilter){
     return p&&x.tenant_id===p.tenant_id&&x.ambiente===a.tenant.ambiente&&day>=filter.from&&day<=filter.to&&(!filter.status||filter.status===x.status);
   }).sort((x,y)=>y.timestamp.localeCompare(x.timestamp));
 }
+// Aggregation is scoped by the very same report authorization, dates and policy IDs.
+export function portfolioTotals(rows:Averbacao[]){
+  const unique=(list:Averbacao[])=>new Set(list.map(x=>x.tenant_id+':'+(x.chave_documento||x.id))).size;
+  const success=rows.filter(x=>x.status==='SUCESSO'),cancelled=rows.filter(x=>x.status==='CANCELADO'||x.status==='CANCELADO_NAO_AVERBADO'),refused=rows.filter(x=>x.status==='ERRO'),pending=rows.filter(x=>x.status==='PENDENTE_APROVACAO'||x.status==='PENDENTE_ENVIO');
+  return {documents:unique(rows),success:unique(success),cancelled:unique(cancelled),refused:unique(refused),pending:unique(pending),records:rows.length,
+    insuredValue:success.reduce((sum,x)=>sum+(Number.isFinite(x.valor_considerado_averbacao)?x.valor_considerado_averbacao:0),0)};
+}
 const safeCell=(v:unknown)=>{
   let s=String(v??'');
   if(/^[\s\uFEFF]*[=+\-@\t\r]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;
@@ -133,7 +140,7 @@ export function csvReport(a:PortfolioActor,filter:ReportFilter){
       const p=policyMap.get(x.policy_id)!;const t=clientMap.get(x.tenant_id)!;
       return [x.ambiente,t.cnpj,t.name,db.insurers.find(i=>i.id===p.insurer_id)?.nome||'',p.ramo,p.numero_apolice,x.numero_documento,x.tipo_documento,x.protocolo_interno_averbacao,x.numero_averbacao,x.status,x.timestamp,money(x.valor_carga),money(x.valor_considerado_averbacao),x.codigo_resposta,x.cancelado_em];
     })].map(r=>r.map(safeCell).join(';')).join('\r\n');
-  return {filename:'averbacoes-'+a.tenant.ambiente+'-'+filter.from+'-'+filter.to+'.csv',csv:'\uFEFF'+csv,rows:rows.length};
+  return {filename:'averbacoes-'+a.tenant.ambiente+'-'+filter.from+'-'+filter.to+'.csv',csv:'\uFEFF'+csv,rows:rows.length,summary:portfolioTotals(rows)};
 }
 
 export const metrics=['RECUSAS','VALOR_AVERBADO','DOCUMENTOS','CANCELAMENTOS','PENDENCIAS'] as const;
