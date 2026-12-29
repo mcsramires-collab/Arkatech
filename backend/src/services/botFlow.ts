@@ -114,22 +114,44 @@ export function webAppSubmit(chat:number,content:string,ref:string,ids:string[])
   if(!phone)throw Error('Vínculo indisponível. Solicite autorização novamente.');
   return submit(chat,phone,content,ref,ids,'ficha-manual.json');
 }
-export function webAppQuery(chat:number,filter:{company?:string;kind:string;value:string}){
+export interface MiniAppQueryFilter {company?:string;kind:string;value:string}
+export function webAppQueryRows(chat:number,filter:MiniAppQueryFilter){
   const companies=webAppCompanies(chat);
   const scoped=filter.company?companies.filter(t=>t.id===filter.company):companies;
   if(!scoped.length)throw Error('Empresa indisponível.');
   let found=visibleRecords(scoped);
   if(filter.kind==='date'){
-    const m=/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(filter.value);
-    if(!m)throw Error('Selecione uma data válida.');
+    const m=/^(\d{4})-(\d{2})-(\d{2})(?:T([01]\d|2[0-3]):([0-5]\d))?$/.exec(filter.value);
+    if(!m||!Number.isFinite(Date.parse(filter.value.slice(0,10)))||new Date(filter.value.slice(0,10)).toISOString().slice(0,10)!==filter.value.slice(0,10))throw Error('Selecione uma data válida.');
     const prefix=m[3]+'/'+m[2]+'/'+m[1]+(m[4]?' '+m[4]+':'+m[5]:'');
     found=found.filter(a=>when(a).startsWith(prefix));
   }else{
-    if(!['document','protocol','averbacao'].includes(filter.kind)||!filter.value||filter.value.length>100)throw Error('Informe um identificador válido.');
+    if(!['document','protocol','averbacao'].includes(filter.kind)||!filter.value.trim()||filter.value.length>100)throw Error('Informe um identificador válido.');
     const v=filter.value.trim().toLowerCase(),normalize=(n:string)=>filter.kind==='document'&&/^\d+$/.test(n)?n.replace(/^0+(?=\d)/,''):n;
-    found=found.filter(a=>normalize(String(filter.kind==='document'?a.numero_documento:filter.kind==='protocol'?a.protocolo_interno_averbacao:a.numero_averbacao).toLowerCase())===normalize(v));
+    found=found.filter(a=>normalize(String((filter.kind==='document'?a.numero_documento:filter.kind==='protocol'?a.protocolo_interno_averbacao:a.numero_averbacao)??'').toLowerCase())===normalize(v));
   }
-  return {count:found.length,records:found.length>5?[]:found.map(a=>receipt(scoped.find(t=>t.id===a.tenant_id)!,a))};
+  // Stable ordering when several policies have exactly the same timestamp.
+  found.sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp)||a.id.localeCompare(b.id));
+  return {found,scoped};
+}
+export function queryRecord(t:Tenant,x:Averbacao){
+  const p=db.policies.find(p=>p.id===x.policy_id&&p.tenant_id===t.id);
+  return {company:t.razao_social,cnpj:t.cnpj,environment:t.ambiente,simulated:t.ambiente==='teste'||x.tp_amb_sefaz===2,
+    status:x.status,type:x.tipo_documento,number:x.numero_documento,series:x.serie_documento,key:x.chave_documento,
+    ramo:p?.ramo,policy:p?.numero_apolice,cargoValue:Number.isFinite(x.valor_carga)?x.valor_carga:null,
+    insuredValue:Number.isFinite(x.valor_considerado_averbacao)?x.valor_considerado_averbacao:null,
+    protocol:x.protocolo_interno_averbacao,averbacao:x.numero_averbacao,when:when(x),timestamp:x.timestamp,
+    code:x.codigo_resposta,reason:x.status!=='SUCESSO'?x.mensagem_resposta?.slice(0,400):undefined};
+}
+export const miniAppQueryPageSize=12;
+export function webAppQuery(chat:number,filter:MiniAppQueryFilter,page=0){
+  const {found,scoped}=webAppQueryRows(chat,filter),count=found.length;
+  const current=Math.min(page,Math.max(0,Math.ceil(count/miniAppQueryPageSize)-1));
+  const companyById=new Map(scoped.map(t=>[t.id,t]));
+  const items=found.slice(current*miniAppQueryPageSize,(current+1)*miniAppQueryPageSize).map(a=>queryRecord(companyById.get(a.tenant_id)!,a));
+  return {count,page:current,pageSize:miniAppQueryPageSize,items,
+    // Legacy clients opened before deployment retain the short text result.
+    records:count>5?[]:found.map(a=>receipt(companyById.get(a.tenant_id)!,a))};
 }
 export const menu='📋 Menu principal\nEnvie XML, ZIP, PDF, TXT ou escolha uma opção abaixo.';
 const finish=(message:string)=>message+'\n\n'+menu;

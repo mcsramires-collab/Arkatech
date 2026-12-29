@@ -50,6 +50,18 @@ async function send(chat_id:number,reply:string,notification=false){
 export async function sendMiniAppReceipt(chat:number,receipt:string,withMenu=false){
   try{await send(chat,receipt,!withMenu)}catch{console.warn('[Telegram] Não foi possível entregar o retorno da Mini App no chat.')}
 }
+// Private chat destination is obtained exclusively from signed Telegram initData.
+export async function sendMiniAppReport(chat:number,file:{buffer:Buffer;mime:string;filename:string;count:number;simulated:boolean}){
+  const form=new FormData();form.append('chat_id',String(chat));
+  form.append('document',new Blob([new Uint8Array(file.buffer)],{type:file.mime}),file.filename);
+  form.append('caption','Arckatech — '+file.count+' registro(s) da consulta.'+(file.simulated?'\nHomologação/simulação: não comprova cobertura real.':''));
+  // User-requested export must be downloadable; delivery is restricted to the private chat.
+  try{
+    const response=await fetch('https://api.telegram.org/bot'+token()+'/sendDocument',{method:'POST',body:form,signal:AbortSignal.timeout(20000),redirect:'error'});
+    const result=await response.json() as {ok:boolean};
+    if(!response.ok||!result.ok)throw Error('sendDocument');
+  }catch{throw Error('Não foi possível entregar o arquivo no Telegram. Tente novamente.')}
+}
 export function privateSender(m:Message){
   return m.chat.type==='private' && !!m.from && !m.from.is_bot && m.chat.id===m.from.id &&
     (!m.contact || (!m.forward_origin && m.contact.user_id===m.from.id));
