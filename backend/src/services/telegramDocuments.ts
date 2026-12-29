@@ -1,11 +1,12 @@
 // Bound every uploaded and expanded byte; never extract archive entries to disk.
 import { inflateRawSync } from 'zlib';
 import { PDFParse } from 'pdf-parse';
+import { ocrEnabled,readScannedPdf } from './telegramOcr';
 import { MultiFormatFiscalParser } from './ingestion/multiFormatFiscalParser';
 import { XMLParserService } from './xmlParser';
 export const maxFile=5*1024*1024, maxExpanded=15*1024*1024, maxDocuments=25;
 const supported=/\.(xml|txt|pdf|csv)$/i;
-export interface TelegramDocument {filename:string;content:string;ref:string}
+export interface TelegramDocument {filename:string;content:string;ref:string;reviewRequired?:boolean}
 export interface TelegramDocuments {items:TelegramDocument[];issues:string[]}
 const safeName=(s:string)=>s.replace(/[\x00-\x1f<>]/g,'').split(/[\\/]/).pop()!.slice(0,100);
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?(0xedb88320^(n>>>1)):n>>>1;return n});
@@ -58,7 +59,19 @@ export function danfeText(text:string){
   if(unique.length!==1||!(unique[0]>0))throw Error('Valor da carga não identificado com segurança.');
   const emission=text.match(/DATA\s+(?:DA|DE)\s+EMISS[AÃ]O\s*[:\s]*(\d{2})\/(\d{2})\/(\d{4})/i);
   if(!emission)throw Error('Data de emissão não identificada no PDF.');
-  return JSON.stringify({...key,valorCarga:unique[0],dataEmissao:emission[3]+'-'+emission[2]+'-'+emission[1]});
+  const day=emission[3]+'-'+emission[2]+'-'+emission[1];
+  if(!Number.isFinite(Date.parse(day))||new Date(day).toISOString().slice(0,10)!==day)throw Error('Data de emissão inválida.');
+  return JSON.stringify({...key,valorCarga:unique[0],dataEmissao:day});
+}
+export function ocrFiscalContent(text:string){
+  const content=danfeText(text),key=JSON.parse(content).chaveDocumento as string;
+  // A single misread digit can assign a document to a different company. OCR accepts only
+  // numeric access keys with a valid check digit, never guesses or substitutes characters.
+  if(!/^\d{44}$/.test(key))throw Error('Chave OCR não confirmada.');
+  let sum=0,weight=2;for(let i=42;i>=0;i--){sum+=Number(key[i])*weight;weight=weight===9?2:weight+1}
+  const dv=11-(sum%11);
+  if(Number(key[43])!==(dv>=10?0:dv))throw Error('Dígito verificador OCR inválido.');
+  return content;
 }
 export function validateFiscalContent(content:string){
   if(/<!DOCTYPE|<!ENTITY/i.test(content))throw Error('Conteúdo fiscal inválido.');
@@ -76,16 +89,24 @@ export function validateFiscalContent(content:string){
 export async function parseTelegramDocuments(filename:string,buffer:Buffer,ref:string):Promise<TelegramDocuments>{
   if(buffer.length>maxFile||!buffer.length)throw Error('Arquivo acima do limite de 5 MiB.');
   const files=/\.zip$/i.test(filename)?zipEntries(buffer):[{filename:safeName(filename),buffer}];
-  const issues:string[]=[],items:TelegramDocument[]=[];
+  const issues:string[]=[],items:TelegramDocument[]=[];let scanned=0;
   for(const f of files){
     if(!supported.test(f.filename)){issues.push(f.filename+': formato não suportado.');continue}
     try{
-      let parsed;
-      try{parsed=await MultiFormatFiscalParser.parse({originalname:f.filename,buffer:f.buffer})}
-      catch(e){
+      let parsed,reviewRequired=false;
+      try{
+        parsed=await MultiFormatFiscalParser.parse({originalname:f.filename,buffer:f.buffer});
+        if(/\.pdf$/i.test(f.filename)){if(!parsed.length)throw Error('PDF vazio.');for(const d of parsed)validateFiscalContent(d.content)}
+      }catch(e){
         if(!/\.pdf$/i.test(f.filename))throw e;
-        const pdf=new PDFParse({data:f.buffer});
-        try{parsed=[{filename:f.filename,content:danfeText((await pdf.getText()).text||'')}]}finally{await pdf.destroy()}
+        try{
+          const pdf=new PDFParse({data:f.buffer});
+          try{const content=danfeText((await pdf.getText()).text||'');validateFiscalContent(content);parsed=[{filename:f.filename,content}]}finally{await pdf.destroy()}
+        }catch{
+          if(!ocrEnabled()||scanned>=1)throw Error('OCR indisponível ou limite atingido.');
+          scanned++;const content=ocrFiscalContent(await readScannedPdf(f.buffer));validateFiscalContent(content);
+          parsed=[{filename:f.filename,content}];reviewRequired=true;
+        }
       }
       if(items.length+parsed.length>maxDocuments){issues.push(f.filename+': limite de documentos excedido; arquivo não incluído.');continue}
       if(/\.(csv|txt)$/i.test(f.filename)&&parsed.some(d=>'row_number' in d)&&parsed.every(d=>'row_number' in d&&typeof d.row_number==='number')){
@@ -93,10 +114,11 @@ export async function parseTelegramDocuments(filename:string,buffer:Buffer,ref:s
         if(rows>parsed.length)issues.push(f.filename+': '+(rows-parsed.length)+' linha(s) sem dados fiscais mínimos, não incluídas.');
       }
       for(const [i,d] of parsed.entries()){
-        try{validateFiscalContent(d.content);items.push({filename:safeName(d.filename),content:d.content,ref:ref+':'+files.indexOf(f)+':'+i})}
+        try{validateFiscalContent(d.content);items.push({filename:safeName(d.filename),content:d.content,ref:ref+':'+files.indexOf(f)+':'+i,reviewRequired})}
         catch{issues.push(safeName(d.filename)+': campos fiscais insuficientes ou inválidos.')}
       }
     }catch{issues.push(f.filename+': não foi possível identificar dados fiscais completos. Envie o XML ou use a ficha manual.')}
   }
   return {items,issues:issues.slice(0,maxDocuments)};
 }
+
