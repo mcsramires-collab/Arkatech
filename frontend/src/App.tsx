@@ -1,3 +1,5 @@
+import { AccountUsers } from './components/AccountUsers';
+import { EcosystemRegistryLauncher } from './components/EcosystemRegistryLauncher';
 import { InternalLogin, useInternal } from './components/InternalSession';
 import React, { useState, useEffect } from 'react';
 import {
@@ -36,6 +38,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<
     | 'dashboard'
     | 'tenants'
+    | 'accountusers'
     | 'policies'
     | 'documentrules'
     | 'insurerclients'
@@ -53,6 +56,9 @@ export function App() {
     | 'apidocs'
     | 'recovery'
   >('dashboard');
+
+  const [accountUsersTenantId,setAccountUsersTenantId]=useState('');
+  const openAccountUsers=(id='')=>{setAccountUsersTenantId(id);setActiveTab('accountusers')};
 
   // Recovery link token state check (url query or hash)
   const [recoveryTokenInput, setRecoveryTokenInput] = useState('');
@@ -775,6 +781,11 @@ export function App() {
               </button>
             </li>
             <li>
+              <button className={`nav-item ${activeTab === 'accountusers' ? 'active' : ''}`} onClick={()=>openAccountUsers()}>
+                <Users size={18}/> Usuários por empresa
+              </button>
+            </li>
+            <li>
               <button
                 className={`nav-item ${activeTab === 'policies' ? 'active' : ''}`}
                 onClick={() => setActiveTab('policies')}
@@ -1107,6 +1118,7 @@ export function App() {
                         >
                           <RotateCcw size={12} /> Alternar para {t.ambiente === 'teste' ? 'Produção' : 'Teste'}
                         </button>
+                        {['SEGURADORA','CORRETORA','TRANSPORTADOR'].includes(t.role)&&<button className="btn btn-secondary" style={{padding:'6px 12px',fontSize:'0.75rem',marginTop:6}} onClick={()=>openAccountUsers(t.id)}><Users size={12}/> Usuários</button>}
                       </td>
                     </tr>
                   ))}
@@ -1115,6 +1127,8 @@ export function App() {
             </div>
           </div>
         )}
+
+        {activeTab === 'accountusers' && <AccountUsers key={accountUsersTenantId} initialTenantId={accountUsersTenantId}/>}
 
         {/* TAB 3: APÓLICES & REGRAS */}
         {activeTab === 'policies' && (
@@ -2131,7 +2145,7 @@ export function App() {
 
               <h3 style={{ fontSize: '0.95rem', marginBottom: '10px' }}>Todos os tenants (irrestrito)</h3>
               <table className="custom-table">
-                <thead><tr><th>Razão Social</th><th>CNPJ</th><th>Papel</th><th>Ambiente</th><th>Status</th></tr></thead>
+                <thead><tr><th>Razão Social</th><th>CNPJ</th><th>Papel</th><th>Ambiente</th><th>Status</th><th>Acessos</th></tr></thead>
                 <tbody>
                   {companyTenants.map((t) => (
                     <tr key={t.id}>
@@ -2140,6 +2154,7 @@ export function App() {
                       <td><span className="badge badge-info">{t.role}</span></td>
                       <td>{t.ambiente}</td>
                       <td>{t.status === 'ATIVO' ? <span className="badge badge-success">ATIVO</span> : <span className="badge badge-error">INATIVO</span>}</td>
+                      <td>{['SEGURADORA','CORRETORA','TRANSPORTADOR'].includes(t.role)&&<button className="btn btn-secondary" onClick={()=>openAccountUsers(t.id)}><Users size={14}/> Usuários</button>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2774,6 +2789,7 @@ export function App() {
           </div>
         )}
       </main>
+      <EcosystemRegistryLauncher onManageUsers={openAccountUsers}/>
     </div>
   );
 }
