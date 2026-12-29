@@ -16,6 +16,7 @@ import { BackofficeAuthenticatedRequest } from '../middleware/authMiddleware';
 import { requirePermission } from '../middleware/rbacMiddleware';
 import { resolveInsurerId, apenasInternalUser } from './adminHelpers';
 import { seedPartnerHistory } from './adminPacote2109';
+import { validatePolicyParties } from '../services/delegatedActions';
 
 /**
  * Segunda parte de admin.ts (seções 10 a H) — extraída para arquivo próprio só por tamanho, ver
@@ -202,6 +203,8 @@ router.post('/insurer-clients', requirePermission('clientes', 'editar'), async (
       mensagem: 'broker_id, cnpj, razao_social, ramo e numero_apolice são obrigatórios.'
     });
   }
+  const invalidParties = validatePolicyParties(insurer_id, broker_id);
+  if (invalidParties) return res.status(400).json({ status: 'erro', mensagem: invalidParties });
   const ramoNormalizado = normalizeRamo(ramo);
   if (!ramoNormalizado) {
     return res.status(400).json({
@@ -453,6 +456,8 @@ router.post('/insurer-clients/:tenantId/assume-policy', requirePermission('apoli
   const insurer_id = resolveInsurerId(req, res, req.body.insurer_id);
   if (!insurer_id) return;
 
+  const invalidParties = validatePolicyParties(insurer_id, broker_id);
+  if (invalidParties) return res.status(400).json({ status: 'erro', mensagem: invalidParties });
   const ramoNormalizado = normalizeRamo(ramo);
   if (!ramoNormalizado) {
     return res.status(400).json({

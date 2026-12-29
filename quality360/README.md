@@ -101,3 +101,5 @@ A validação dos seletores foi feita contra o código fonte atual dos portais, 
 
 ### Ativação do segurado — formulário real
 O robô valida o nome e o destinatário sintéticos na tela, preenche as duas senhas, aceita o Termo de Uso somente para o cadastro de homologação criado pelo próprio robô e confirma o login. A falha é classificada por etapa (página, identidade, senhas, termo, envio ou login), sem registrar senha, URL de convite ou erro bruto do navegador. Em caso de falha no envio ou login, confirme o estado do cadastro antes de executar nova rodada. Após atualizar a versão, publique tanto o serviço principal quanto o worker Compose do navegador para que ambos reconheçam os mesmos códigos de diagnóstico.
+
+A corretora líder deve existir na base da API de homologação, ter CNPJ válido e papel CORRETORA ou AMBOS (cadastros antigos sem tipo continuam compatíveis). Use em QUALITY_BROKER_ID o ID interno, não o CNPJ ou o nome. A pré-validação ocorre antes da criação da âncora sintética. Não será selecionada outra corretora automaticamente.
